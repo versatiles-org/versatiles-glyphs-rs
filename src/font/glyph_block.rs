@@ -81,8 +81,10 @@ impl<'a> GlyphBlock<'a> {
 	/// Renders all glyphs in this block using the provided [`Renderer`].
 	///
 	/// A [`PbfGlyphs`] structure is created to store the glyph data, which is then serialized
-	/// into a `Vec<u8>`. Glyphs are always stored in ascending codepoint order. If `parallel`
-	/// is set, they are rendered in parallel with `rayon`.
+	/// into a `Vec<u8>`. Its font stack carries the [`Self::name`] and the range (e.g. `0-255`)
+	/// of this block, the two fields the glyph `.proto` of node-fontnik declares as `required`,
+	/// so strict proto2 decoders read the file too. Glyphs are always stored in ascending
+	/// codepoint order. If `parallel` is set, they are rendered in parallel with `rayon`.
 	///
 	/// # Errors
 	///
@@ -105,10 +107,28 @@ impl<'a> GlyphBlock<'a> {
 		};
 
 		let mut glyphs = PbfGlyphs::new();
+		glyphs.set_name_and_range(self.name(), self.range());
 		for glyph in rendered {
 			glyphs.push(glyph);
 		}
 		glyphs.into_vec()
+	}
+
+	/// The font stack name of this block: the names of the fonts its glyphs come from, in the
+	/// order of their first codepoint and each once, joined by `", "`, e.g.
+	/// `Fira Sans Regular, Noto Sans Regular`. It is empty for an empty block.
+	///
+	/// This is how node-fontnik names a combined range. It depends only on the source files
+	/// of the glyphs, so blocks with the same [`Self::source_key`] get the same bytes.
+	pub fn name(&self) -> String {
+		let mut names = Vec::<String>::new();
+		for font_entry in self.glyphs.values() {
+			let name = font_entry.metadata.generate_name();
+			if !names.contains(&name) {
+				names.push(name);
+			}
+		}
+		names.join(", ")
 	}
 
 	/// Generates a filename for the `.pbf` file representing this block.
@@ -200,10 +220,26 @@ mod tests {
 	}
 
 	#[test]
-	fn test_render_empty_block_is_minimal() {
+	fn test_render_empty_block_has_empty_name_and_its_range() {
 		let block = GlyphBlock::new(3840);
 		let data = block.render(&Renderer::new_dummy(), false).unwrap();
-		assert_eq!(data, [0x0a, 0x00]);
+		assert_eq!(data, b"\x0a\x0d\x0a\x00\x12\x093840-4095");
+	}
+
+	#[test]
+	fn test_render_writes_name_and_range() {
+		use prost::Message;
+
+		let mut block = GlyphBlock::new(256);
+		let font_entry = create_font_file_entry();
+		block.set_glyph_font(1, &font_entry);
+
+		let data = block.render(&Renderer::new_dummy(), false).unwrap();
+		let decoded = PbfGlyphs::decode(data.as_slice()).unwrap();
+		assert_eq!(
+			format!("{decoded:?}").split(", glyphs").next().unwrap(),
+			"PbfGlyphs { stacks: [Fontstack { name: Some(\"Fira Sans Regular\"), range: Some(\"256-511\")"
+		);
 	}
 
 	#[test]
