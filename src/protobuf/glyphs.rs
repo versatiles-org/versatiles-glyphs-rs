@@ -18,8 +18,9 @@ pub struct PbfGlyphs {
 impl PbfGlyphs {
 	/// Creates a new [`PbfGlyphs`] with a single, empty `Fontstack`.
 	///
-	/// The fontstack's `name` and `range` are not written, so the encoding only
-	/// depends on the glyphs. Without glyphs it is just two bytes: `0a 00`.
+	/// The fontstack's `name` and `range` are not written until
+	/// [`Self::set_name_and_range`] sets them. Without them and without glyphs it is just
+	/// two bytes: `0a 00`.
 	///
 	/// # Examples
 	///
@@ -33,6 +34,25 @@ impl PbfGlyphs {
 		Self {
 			stacks: vec![Fontstack::default()],
 		}
+	}
+
+	/// Sets the `name` and the `range` (e.g. `0-255`) of the wrapped `Fontstack`.
+	///
+	/// The glyph `.proto` of node-fontnik declares both fields as `required`, so a strict
+	/// proto2 decoder rejects a fontstack without them.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// use versatiles_glyphs::protobuf::PbfGlyphs;
+	///
+	/// let mut pbf = PbfGlyphs::new();
+	/// pbf.set_name_and_range(String::from("A"), String::from("0-255"));
+	/// assert_eq!(pbf.into_vec().unwrap(), b"\x0a\x0a\x0a\x01A\x12\x050-255");
+	/// ```
+	pub fn set_name_and_range(&mut self, name: String, range: String) {
+		self.stacks[0].name = Some(name);
+		self.stacks[0].range = Some(range);
 	}
 
 	/// Adds a single [`PbfGlyph`] to the wrapped `Fontstack`.
