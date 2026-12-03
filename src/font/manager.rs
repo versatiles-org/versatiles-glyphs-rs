@@ -293,9 +293,9 @@ mod tests {
 		};
 		assert!(size_of("noto_sans_regular", 256) > 1000);
 		// U+0F00–0FFF (Tibetan, range 3840-4095) — the exact 404 reported by MapLibre —
-		// is now emitted as an empty placeholder rather than being absent. It's just an
-		// empty fontstack (`0a 00`).
-		assert_eq!(size_of("noto_sans_regular", 3840), 2);
+		// is now emitted as an empty placeholder rather than being absent. It's a fontstack
+		// with an empty name, the range `3840-4095` and no glyphs.
+		assert_eq!(size_of("noto_sans_regular", 3840), 15);
 		Ok(())
 	}
 
@@ -397,7 +397,7 @@ mod tests {
 		}
 		// Ranges with glyphs from different fonts, and empty ranges, are written as files.
 		assert!(entries.iter().any(|e| e.starts_with("face_b/0-255.pbf (")));
-		assert!(entries.contains(&"face_b/3840-4095.pbf (2)".to_string()));
+		assert!(entries.contains(&"face_b/3840-4095.pbf (15)".to_string()));
 		Ok(())
 	}
 

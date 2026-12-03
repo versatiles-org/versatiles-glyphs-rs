@@ -71,11 +71,20 @@ mod tests {
 			.entries()
 			.unwrap()
 			.filter_map(|e| {
-				let e = e.unwrap();
-				if e.size() == 2 {
+				let mut e = e.unwrap();
+				let mut data = Vec::new();
+				std::io::Read::read_to_end(&mut e, &mut data).unwrap();
+				// Skip the ranges without glyphs, a font stack with only its range.
+				let path = e.path().unwrap().into_owned();
+				if path.extension().is_some_and(|x| x == "pbf")
+					&& <crate::protobuf::PbfGlyphs as prost::Message>::decode(&data[..])
+						.unwrap()
+						.into_glyphs()
+						.is_empty()
+				{
 					return None;
 				}
-				Some(format!("{:?}: {}", e.path().unwrap(), e.size()))
+				Some(format!("{path:?}: {}", e.size()))
 			})
 			.collect::<Vec<_>>();
 		entries.sort_unstable();
@@ -126,26 +135,26 @@ mod tests {
 		assert_eq!(
 			get_tar_entries(&stdout),
 			[
-				"\"0-255.pbf\": 79996",
-				"\"1024-1279.pbf\": 118007",
-				"\"11264-11519.pbf\": 3547",
-				"\"1280-1535.pbf\": 26266",
-				"\"256-511.pbf\": 130722",
-				"\"3584-3839.pbf\": 562",
-				"\"42752-43007.pbf\": 5729",
-				"\"43776-44031.pbf\": 455",
-				"\"512-767.pbf\": 92606",
-				"\"64256-64511.pbf\": 1000",
-				"\"65024-65279.pbf\": 18",
-				"\"7424-7679.pbf\": 7230",
-				"\"768-1023.pbf\": 63731",
-				"\"7680-7935.pbf\": 87048",
-				"\"7936-8191.pbf\": 124490",
-				"\"8192-8447.pbf\": 20271",
-				"\"8448-8703.pbf\": 17365",
-				"\"8704-8959.pbf\": 6481",
-				"\"8960-9215.pbf\": 4345",
-				"\"9472-9727.pbf\": 823"
+				"\"0-255.pbf\": 80022",
+				"\"1024-1279.pbf\": 118037",
+				"\"11264-11519.pbf\": 3579",
+				"\"1280-1535.pbf\": 26296",
+				"\"256-511.pbf\": 130750",
+				"\"3584-3839.pbf\": 592",
+				"\"42752-43007.pbf\": 5761",
+				"\"43776-44031.pbf\": 487",
+				"\"512-767.pbf\": 92634",
+				"\"64256-64511.pbf\": 1032",
+				"\"65024-65279.pbf\": 50",
+				"\"7424-7679.pbf\": 7260",
+				"\"768-1023.pbf\": 63760",
+				"\"7680-7935.pbf\": 87078",
+				"\"7936-8191.pbf\": 124520",
+				"\"8192-8447.pbf\": 20301",
+				"\"8448-8703.pbf\": 17395",
+				"\"8704-8959.pbf\": 6511",
+				"\"8960-9215.pbf\": 4375",
+				"\"9472-9727.pbf\": 853"
 			]
 		);
 
