@@ -118,8 +118,9 @@ impl<'a> GlyphBlock<'a> {
 	/// order of their first codepoint and each once, joined by `", "`, e.g.
 	/// `Fira Sans Regular, Noto Sans Regular`. It is empty for an empty block.
 	///
-	/// This is how node-fontnik names a combined range. It depends only on the source files
-	/// of the glyphs, so blocks with the same [`Self::source_key`] get the same bytes.
+	/// node-fontnik also joins names with `", "` when it combines ranges, but lists every
+	/// input font in precedence order. This name depends only on the source files of the
+	/// glyphs instead, so blocks with the same [`Self::source_key`] get the same bytes.
 	pub fn name(&self) -> String {
 		let mut names = Vec::<String>::new();
 		for font_entry in self.glyphs.values() {

@@ -3,18 +3,18 @@ use prost::{alloc, Message};
 
 /// A collection of glyph information for a particular fontstack.
 ///
-/// The schema defines a `name` and a `range`, but neither is written: clients
-/// (MapLibre GL JS and MapLibre Native) only read the glyphs, and omitting both
-/// keeps every PBF independent of the font it belongs to. This also means an empty
-/// range encodes to just two bytes (`0a 00`). Both fields are still decoded if present.
+/// The glyph `.proto` of node-fontnik declares `name` and `range` as `required`.
+/// They are `optional` here so that files without them still decode, but
+/// [`crate::font::GlyphBlock::render`] always sets both, so strict proto2 decoders
+/// read every written file.
 #[derive(Clone, PartialEq, Message)]
 pub struct Fontstack {
-	/// The human-readable name of the fontstack. Not written.
+	/// The human-readable name of the fontstack, e.g. `"Noto Sans Regular"`.
 	#[prost(string, optional, tag = "1")]
 	pub name: Option<alloc::string::String>,
 
 	/// A string describing the range of glyph IDs available
-	/// in this fontstack, e.g., `"0-255"`. Not written.
+	/// in this fontstack, e.g., `"0-255"`.
 	#[prost(string, optional, tag = "2")]
 	pub range: Option<alloc::string::String>,
 
