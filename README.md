@@ -82,6 +82,8 @@ Output follows the [VersaTiles frontend specification](https://docs.versatiles.o
 └── 📄 index.json
 </pre>
 
+Every font gets all 256 ranges of the Basic Multilingual Plane (`0-255` … `65280-65535`), empty ones included, so that MapLibre doesn't log a missing file for each. Beyond it, only the ranges the font covers are written, e.g. `127744-127999` for emoji; MapLibre GL JS 6 requests these too.
+
 Every run needs an output: a directory with `-o` or `--output-directory`, or a TAR archive with `-t` or `--tar` (see below). A missing directory is created. If the directory exists and is not empty, the command stops, so a mistyped path never deletes anything. Add `--force` to replace the directory and everything in it:
 
 ```bash

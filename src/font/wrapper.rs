@@ -8,6 +8,9 @@ use super::{FontFileEntry, FontMetadata, GlyphBlock, GLYPH_BLOCK_SIZE};
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 
+/// The highest Unicode code point.
+const MAX_CODEPOINT: u32 = 0x10_FFFF;
+
 /// A wrapper around one or more [`FontFileEntry`] instances.
 /// Each [`FontWrapper`] is effectively a "logical" font that can span
 /// multiple font files (e.g., for different languages).
@@ -48,15 +51,20 @@ impl FontWrapper {
 	/// range. Mapbox GL / MapLibre request ranges on demand and treat a missing file
 	/// (HTTP 404) as an error, logging a console warning per codepoint. Emitting an
 	/// empty `.pbf` (a font stack with only its range, see [`GlyphBlock::render`]) for
-	/// uncovered ranges turns that 404 into a valid empty response, so the client silently falls back
-	/// instead of warning. Codepoints outside the
-	/// BMP (`> 0xFFFF`) are ignored, since the clients only render the BMP.
+	/// uncovered ranges turns that 404 into a valid empty response, so the client silently
+	/// falls back instead of warning.
+	///
+	/// Beyond the BMP (`0x10000` … `0x10FFFF`), only the ranges this font covers are
+	/// emitted, e.g. `127744-127999` for emoji. MapLibre GL JS 6 requests these ranges too,
+	/// but placeholders for all 4,096 of them would be too many files for too little gain.
+	/// MapLibre Native and older clients never request them.
 	pub fn get_blocks(&self) -> Vec<GlyphBlock<'_>> {
 		/// Number of 256-codepoint blocks covering the Basic Multilingual Plane.
 		const BMP_BLOCK_COUNT: u32 = 0x1_0000 / GLYPH_BLOCK_SIZE;
+		/// Number of 256-codepoint blocks covering all of Unicode.
+		const BLOCK_COUNT: u32 = (MAX_CODEPOINT + 1) / GLYPH_BLOCK_SIZE;
 
-		// One block per BMP range, so even ranges this font doesn't cover are emitted.
-		let mut blocks = (0..BMP_BLOCK_COUNT)
+		let mut blocks = (0..BLOCK_COUNT)
 			.map(|i| GlyphBlock::new(i * GLYPH_BLOCK_SIZE))
 			.collect::<Vec<GlyphBlock<'_>>>();
 
@@ -67,8 +75,7 @@ impl FontWrapper {
 		for synthesized in [false, true] {
 			for font_file in &self.files {
 				for &codepoint in &font_file.metadata.codepoints {
-					// Mapbox GL / MapLibre only render the Basic Multilingual Plane.
-					if codepoint > 0xFFFF
+					if codepoint > MAX_CODEPOINT
 						|| font_file.synthesized.contains_key(&codepoint) != synthesized
 					{
 						continue;
@@ -80,18 +87,22 @@ impl FontWrapper {
 			}
 		}
 
+		// Keep every BMP block, and the other blocks only if they have glyphs.
+		blocks.retain(|block| {
+			block.start_index < BMP_BLOCK_COUNT * GLYPH_BLOCK_SIZE || !block.is_empty()
+		});
 		blocks
 	}
 
 	/// Returns the sorted, deduplicated codepoints of all contained font files
-	/// that are rendered by [`Self::get_blocks`], i.e. those within the Basic
-	/// Multilingual Plane (`<= 0xFFFF`).
+	/// that are rendered by [`Self::get_blocks`], i.e. all valid Unicode code points
+	/// (`<= 0x10FFFF`).
 	pub fn get_codepoints(&self) -> Vec<u32> {
 		let mut codepoints = self
 			.files
 			.iter()
 			.flat_map(|file| file.metadata.codepoints.iter().copied())
-			.filter(|&codepoint| codepoint <= 0xFFFF)
+			.filter(|&codepoint| codepoint <= MAX_CODEPOINT)
 			.collect::<Vec<u32>>();
 		codepoints.sort_unstable();
 		codepoints.dedup();
@@ -156,7 +167,7 @@ mod tests {
 	}
 
 	#[test]
-	fn test_get_codepoints_merges_files_and_skips_astral() {
+	fn test_get_codepoints_merges_files_and_keeps_astral() {
 		let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/Noto Sans");
 		let latin = FontWrapper::try_from(&[dir.join("Noto Sans - Regular.ttf")][..]).unwrap();
 		let merged = FontWrapper::try_from(
@@ -167,13 +178,9 @@ mod tests {
 		)
 		.unwrap();
 
-		// Noto Sans contains codepoints beyond the BMP, which are not rendered.
-		assert!(latin.files[0]
-			.metadata
-			.codepoints
-			.iter()
-			.any(|&cp| cp > 0xFFFF));
-		assert!(latin.get_codepoints().iter().all(|&cp| cp <= 0xFFFF));
+		// Noto Sans contains codepoints beyond the BMP, which are rendered too.
+		assert!(latin.get_codepoints().iter().any(|&cp| cp > 0xFFFF));
+		assert_eq!(latin.get_codepoints(), latin.files[0].metadata.codepoints);
 
 		// Arabic letters only come from the second file.
 		assert!(!latin.get_codepoints().contains(&0x0627));

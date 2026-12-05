@@ -58,7 +58,8 @@ pub fn run(args: &Subcommand, stdout: &mut (impl Write + Send + Sync + 'static))
 		String::from("bitmap_size"),
 	])?;
 
-	for i in 0..256 {
+	// Every range of Unicode, U+0000 to U+10FFFF; missing ones are skipped.
+	for i in 0..0x1100 {
 		let start = i * 256;
 		let end = start + 255;
 		let filename = glyph_directory.join(format!("{start}-{end}.pbf"));

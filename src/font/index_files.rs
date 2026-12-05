@@ -210,7 +210,7 @@ mod tests {
 				"        \"style\": \"normal\",", 
 				"        \"weight\": 400,", 
 				"        \"width\": \"normal\",", 
-				"        \"codeblocks\": \"0,2-7,A-52,90-97,10F,1AB-1AC,1C8,1D0-20C,20F-215,218,221,25C,2C6-2C7,2DE-2E5,A64-A69,A70-A7D,A7F,A8F,A92,AB3-AB6,FB0,FE0,FE2,FEF,FFF\"",
+				"        \"codeblocks\": \"0,2-7,A-52,90-97,10F,1AB-1AC,1C8,1D0-20C,20F-215,218,221,25C,2C6-2C7,2DE-2E5,A64-A69,A70-A7D,A7F,A8F,A92,AB3-AB6,FB0,FE0,FE2,FEF,FFF,1078-107B,1DF0-1DF1\"",
 				"      }", 
 				"    ]", 
 				"  }", 
@@ -237,11 +237,11 @@ mod tests {
 		assert_eq!(json[0]["name"], "Noto Sans");
 		assert_eq!(face["id"], "noto_sans_regular");
 
-		// Contains the Thai blocks `E0-E5` (U+0E00–0E5F) of the second file, but not the
-		// blocks beyond the BMP (`1078-107B`, `1DF0-1DF1`) of the first one, which are never rendered.
+		// Contains the Thai blocks `E0-E5` (U+0E00–0E5F) of the second file, and the blocks
+		// beyond the BMP (`1078-107B`, `1DF0-1DF1`) of the first one.
 		assert_eq!(
 			face["codeblocks"],
-			"0,2-7,A-52,90-97,E0-E5,10F,1AB-1AC,1C8,1D0-20C,20F-215,218,221,25C,2C6-2C7,2DE-2E5,A64-A69,A70-A7D,A7F,A8F,A92,AB3-AB6,FB0,FE0,FE2,FEF,FFF"
+			"0,2-7,A-52,90-97,E0-E5,10F,1AB-1AC,1C8,1D0-20C,20F-215,218,221,25C,2C6-2C7,2DE-2E5,A64-A69,A70-A7D,A7F,A8F,A92,AB3-AB6,FB0,FE0,FE2,FEF,FFF,1078-107B,1DF0-1DF1"
 		);
 		Ok(())
 	}

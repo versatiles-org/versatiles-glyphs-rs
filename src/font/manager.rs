@@ -272,26 +272,28 @@ mod tests {
 		};
 		let glyphs = files.iter().filter_map(|e| parse(e)).collect::<Vec<_>>();
 
-		for font in ["fira_sans_regular", "noto_sans_regular"] {
+		// Fira Sans has no glyphs beyond the BMP. Noto Sans has two such ranges, and its
+		// Tamil file a third.
+		for (font, supplementary) in [
+			("fira_sans_regular", vec![]),
+			("noto_sans_regular", vec![67328, 70400, 122624]),
+		] {
 			let ranges = glyphs
 				.iter()
 				.filter(|(f, ..)| f == font)
 				.map(|&(_, start, _)| start)
 				.collect::<Vec<_>>();
 
-			// Every BMP range (0-255 … 65280-65535) is present exactly once, and nothing
-			// beyond the BMP: emitting empty ranges is what stops MapLibre's 404 warnings,
-			// and the BMP cap drops astral ranges the clients would never request.
-			assert_eq!(ranges.len(), 256, "{font} should emit all 256 BMP ranges");
+			// Every BMP range (0-255 … 65280-65535) is present exactly once: emitting empty
+			// ranges is what stops MapLibre's 404 warnings. Beyond the BMP, only the ranges
+			// the font covers are present.
+			let mut expected = (0..256)
+				.map(|i| i * crate::font::GLYPH_BLOCK_SIZE)
+				.collect::<Vec<_>>();
+			expected.extend(supplementary);
 			let mut sorted = ranges.clone();
 			sorted.sort_unstable();
-			sorted.dedup();
-			assert_eq!(sorted.len(), 256, "{font} ranges must be unique");
-			assert_eq!(*sorted.first().unwrap(), 0);
-			assert_eq!(*sorted.last().unwrap(), 65280);
-			assert!(sorted
-				.iter()
-				.all(|s| s % crate::font::GLYPH_BLOCK_SIZE == 0));
+			assert_eq!(sorted, expected, "{font}");
 		}
 
 		// A range the font covers is a substantial file; a gap range is a tiny empty pbf.
@@ -334,6 +336,11 @@ mod tests {
 				let start = i * crate::font::GLYPH_BLOCK_SIZE;
 				let end = start + crate::font::GLYPH_BLOCK_SIZE - 1;
 				expected.push(format!("{font}/{start}-{end}.pbf"));
+			}
+			if font == "noto_sans_regular" {
+				for range in ["67328-67583", "70400-70655", "122624-122879"] {
+					expected.push(format!("{font}/{range}.pbf"));
+				}
 			}
 		}
 		assert_eq!(written, expected);
@@ -452,7 +459,8 @@ mod tests {
 		let plain_dir = tempfile::tempdir()?;
 		tar::Archive::new(&plain[..]).unpack(plain_dir.path())?;
 		let expected = read_tree(plain_dir.path());
-		assert_eq!(expected.len(), 512);
+		// 256 BMP ranges per face, plus the two supplementary ranges of Noto Sans in face A.
+		assert_eq!(expected.len(), 514);
 
 		// Extracting with the `tar` crate recreates every linked file.
 		let linked_dir = tempfile::tempdir()?;
