@@ -64,6 +64,13 @@ impl FontFileEntry {
 		let bytes: &'static [u8] = unsafe { slice::from_raw_parts(data.as_ptr(), data.len()) };
 		let face = Face::parse(bytes, 0).context("Could not parse font data")?;
 		let mut metadata = FontMetadata::try_from(&face)?;
+		if is_variable(&face) {
+			eprintln!(
+				"warning: {:?} is a variable font, so only its default instance is rendered, as weight {}. To render other weights, make static instances first, e.g. with `fonttools varLib.instancer`.",
+				metadata.generate_name(),
+				metadata.weight
+			);
+		}
 		let synthesized = synthesize_arabic_forms(&face);
 		if !synthesized.is_empty() {
 			metadata.codepoints.extend(synthesized.keys());
@@ -121,6 +128,14 @@ impl FontFileEntry {
 			}
 		}
 	}
+}
+
+/// Whether `face` is a variable font, i.e. has an `fvar` table.
+fn is_variable(face: &Face) -> bool {
+	face
+		.raw_face()
+		.table(ttf_parser::Tag::from_bytes(b"fvar"))
+		.is_some()
 }
 
 #[cfg(test)]
@@ -222,5 +237,44 @@ mod tests {
 		assert!(glyph.width >= 250 && glyph.width < 256, "{}", glyph.width);
 		assert!(glyph.advance < 256, "{}", glyph.advance);
 		assert!(entry.render_glyph(&renderer, 'W' as u32).is_some());
+	}
+
+	/// `font` with an extra table `tag` holding `data`, inserted into the table directory.
+	fn with_table(font: &[u8], tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+		let num_tables = u16::from_be_bytes([font[4], font[5]]) as usize;
+		let records = |i: usize| &font[12 + 16 * i..28 + 16 * i];
+		let offset = |r: &[u8]| u32::from_be_bytes([r[8], r[9], r[10], r[11]]);
+		let mut out = font[..12].to_vec();
+		out[4..6].copy_from_slice(&(num_tables as u16 + 1).to_be_bytes());
+		// Every table moves back by the new 16-byte record; the new table goes at the end.
+		let mut new_records = (0..num_tables)
+			.map(|i| {
+				let mut r = records(i).to_vec();
+				r[8..12].copy_from_slice(&(offset(records(i)) + 16).to_be_bytes());
+				r
+			})
+			.collect::<Vec<_>>();
+		let mut record = tag.to_vec();
+		record.extend([0; 4]);
+		record.extend((font.len() as u32 + 16).to_be_bytes());
+		record.extend((data.len() as u32).to_be_bytes());
+		new_records.push(record);
+		new_records.sort(); // Records are sorted by tag.
+		out.extend(new_records.concat());
+		out.extend(&font[12 + 16 * num_tables..]);
+		out.extend(data);
+		out
+	}
+
+	#[test]
+	fn test_is_variable() {
+		let fira = FontFileEntry::new(FIRA.to_vec()).unwrap();
+		assert!(!is_variable(fira.face()));
+
+		let variable = FontFileEntry::new(with_table(FIRA, b"fvar", &[0; 16])).unwrap();
+		assert!(is_variable(variable.face()));
+		// Everything else is unchanged.
+		assert_eq!(variable.metadata.generate_name(), "Fira Sans Regular");
+		assert_eq!(variable.face().number_of_glyphs(), 2677);
 	}
 }

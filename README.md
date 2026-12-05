@@ -104,6 +104,8 @@ versatiles_glyphs recurse ./font/ --tar --link-duplicates | gzip -9 > glyphs.tar
 
 This avoids duplicate data that gzip can't detect, but whoever reads the tar must support hardlink entries.
 
+Variable fonts are rendered in their default instance only, e.g. only the regular weight, and the tool prints a warning for each. To render other weights or widths, make static instances first, e.g. with [`fonttools varLib.instancer`](https://fonttools.readthedocs.io/en/latest/varLib/instancer.html).
+
 ### Subcommand: `merge`
 
 Merges one or more font files into a single font, e.g. when a font is split into several files for different scripts:
