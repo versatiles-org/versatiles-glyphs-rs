@@ -1,9 +1,8 @@
 name: Generate Pages
 
+# The build job compiles the crate, so it gets read access only. `deploy` adds what Pages needs.
 permissions:
-  contents: write
-  id-token: write
-  pages: write
+  contents: read
 
 on:
   workflow_call:

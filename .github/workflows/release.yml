@@ -1,28 +1,36 @@
 name: Release Binaries
 
+# The default for every job, overridden per job where more is needed.
+#
+# The build jobs compile this crate and run the build scripts of its dependencies, so they
+# never get a token that can write to the repository. They hand their archives to `upload` as
+# artifacts. Their only extra permissions are the two that `attest-build-provenance` needs.
 permissions:
-  contents: write
-  id-token: write
-  pages: write
+  contents: read
 
 on:
   workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
-  GH_TOKEN: ${{ github.token }}
 
 jobs:
   check-release:
     name: Check release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # only tokens that can write see draft releases
     steps:
       - name: Check out
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # Uploads use --clobber, so refuse to run unless the release for the
       # current version is a single, unpublished draft.
       - name: Ensure release is a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v$(scripts/get_version.sh)"
           DRAFTS=$(gh api "repos/${{ github.repository }}/releases" --paginate \
@@ -32,10 +40,16 @@ jobs:
             exit 1
           fi
 
-  release-linux:
-    name: release ${{ matrix.target }}
+  build-linux:
+    name: build ${{ matrix.target }}
     needs: check-release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # What `attest-build-provenance` needs: an OIDC token for a short-lived Sigstore
+      # certificate, and the attestations store to write the result to.
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -47,29 +61,60 @@ jobs:
 
     steps:
       - name: Check out
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      - name: Download cross
+      # A fixed version, checked against its known checksum before it runs. To update, change
+      # both: the checksum is the SHA-256 of the release asset.
+      - name: Install cross
+        env:
+          CROSS_VERSION: v0.2.5
+          CROSS_SHA256: 642375d1bcf3bd88272c32ba90e999f3d983050adf45e66bd2d3887e8e838bad
         run: |
-          curl -L https://github.com/cross-rs/cross/releases/latest/download/cross-x86_64-unknown-linux-gnu.tar.gz \
-            -o cross-x86_64-unknown-linux-gnu.tar.gz
-          tar -xzf cross-x86_64-unknown-linux-gnu.tar.gz
-          sudo mv cross /usr/local/bin/cross
-          sudo chmod +x /usr/local/bin/cross
+          curl -fsSL -o cross.tar.gz \
+            "https://github.com/cross-rs/cross/releases/download/$CROSS_VERSION/cross-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$CROSS_SHA256  cross.tar.gz" | sha256sum -c -
+          tar -xzf cross.tar.gz cross
+          sudo install -m 755 cross /usr/local/bin/cross
+          rm cross cross.tar.gz
 
       - name: Build with Cross
         run: cross build --release --bins --target ${{ matrix.target }}
 
       - name: Archive
-        run: tar -czf ${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release versatiles_glyphs
+        run: |
+          tar -czf ${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release versatiles_glyphs
+          shasum -a 256 ${{ matrix.target }}.tar.gz > ${{ matrix.target }}.tar.gz.sha256
 
-      - name: Upload
-        run: gh release upload "v$(scripts/get_version.sh)" ${{ matrix.target }}.tar.gz --clobber
+      # Signs the archive with a Sigstore keyless certificate and records what built it: this
+      # commit, this workflow, this runner. Verify with:
+      #   gh attestation verify --owner versatiles-org <target>.tar.gz
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: ${{ matrix.target }}.tar.gz
 
-  release-mac:
-    name: release ${{ matrix.target }}
+      - name: Hand over the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            ${{ matrix.target }}.tar.gz
+            ${{ matrix.target }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  build-mac:
+    name: build ${{ matrix.target }}
     needs: check-release
     runs-on: macos-latest
+    permissions:
+      contents: read
+      # What `attest-build-provenance` needs, see `build-linux`.
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -79,7 +124,9 @@ jobs:
 
     steps:
       - name: Check out
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Add Target
         run: rustup target add ${{ matrix.target }}
@@ -88,22 +135,73 @@ jobs:
         run: cargo build --release --bins --target ${{ matrix.target }}
 
       - name: Archive
-        run: tar -czf ${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release versatiles_glyphs
+        run: |
+          tar -czf ${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release versatiles_glyphs
+          shasum -a 256 ${{ matrix.target }}.tar.gz > ${{ matrix.target }}.tar.gz.sha256
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: ${{ matrix.target }}.tar.gz
+
+      - name: Hand over the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            ${{ matrix.target }}.tar.gz
+            ${{ matrix.target }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  upload:
+    name: Upload to the release
+    needs:
+      - build-linux
+      - build-mac
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # uploads the archives to the release
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Collect the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release
+
+      - name: Check the archives against their checksums
+        working-directory: release
+        run: |
+          ls -l
+          for sum in *.sha256; do shasum -a 256 -c "$sum"; done
 
       - name: Upload
-        run: gh release upload "v$(scripts/get_version.sh)" ${{ matrix.target }}.tar.gz --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$(scripts/get_version.sh)" release/* --clobber
 
   finish-release:
     name: Finish release # The end is but the start of a new journey.
-    needs:
-      - release-linux
-      - release-mac
+    needs: upload
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # publishes the draft release
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Finalize the release # The final stroke of the brush completes the masterpiece.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: gh release edit "v$(scripts/get_version.sh)" --draft=false --latest --prerelease=false
 
       # The tap reads the published release itself; this only tells it to. github.token cannot
@@ -111,7 +209,7 @@ jobs:
       # organisation's release GitHub App, for the tap and Actions only.
       - name: Create token for the Homebrew tap
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -127,4 +225,8 @@ jobs:
   pages:
     name: Pages
     needs: finish-release
+    permissions:
+      contents: read
+      id-token: write # deploys to GitHub Pages
+      pages: write
     uses: ./.github/workflows/pages.yml
