@@ -8,7 +8,7 @@ assets=pages/web/assets
 font=noto_sans_regular
 
 # Glyphs for index.html
-$bin merge -o "$assets/glyphs/$font/" testdata/Noto\ Sans/*.ttf
+$bin merge --force -o "$assets/glyphs/$font/" testdata/Noto\ Sans/*.ttf
 
 # Glyphs for sdf-step.html, one set per SDF step, plus their sizes in sizes.json
 
@@ -33,7 +33,7 @@ for step in 1 2 4 8 16; do
 		mkdir -p "$assets/glyphs-step-1"
 		cp -R "$assets/glyphs/$font" "$dir"
 	else
-		$bin merge --sdf-step "$step" -o "$dir/" testdata/Noto\ Sans/*.ttf
+		$bin merge --force --sdf-step "$step" -o "$dir/" testdata/Noto\ Sans/*.ttf
 	fi
 
 	echo "Measuring sizes for SDF step $step" >&2

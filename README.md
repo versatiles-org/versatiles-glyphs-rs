@@ -66,7 +66,7 @@ The compiled binary will be located at `target/release/versatiles_glyphs`.
 Recursively scans fonts from one or more directories or files, converting them into glyph sets:
 
 ```bash
-versatiles_glyphs recurse ./font/
+versatiles_glyphs recurse ./font/ -o ./glyphs/
 ```
 
 If a directory contains a `fonts.json` (like [this example](https://github.com/versatiles-org/versatiles-fonts/blob/main/fonts/Noto%20Sans/fonts.json)), it uses the files from that JSON instead of a raw file scan.
@@ -81,11 +81,13 @@ Output follows the [VersaTiles frontend specification](https://docs.versatiles.o
 └── 📄 index.json
 </pre>
 
-Specify an output directory with `-o` or `--output-directory`:
+Every run needs an output: a directory with `-o` or `--output-directory`, or a TAR archive with `-t` or `--tar` (see below). A missing directory is created. If the directory exists and is not empty, the command stops, so a mistyped path never deletes anything. Add `--force` to replace the directory and everything in it:
 
 ```bash
-versatiles_glyphs recurse ./font/ -o ../web/glyphs
+versatiles_glyphs recurse ./font/ -o ../web/glyphs --force
 ```
+
+`--force` never replaces the current directory, a directory containing it, or the home directory.
 
 Generate a TAR archive instead of directories, with `-t` or `--tar`:
 
@@ -116,7 +118,7 @@ All files are merged into one font, regardless of their names. If several files 
 └── 📄 {start}-{end}.pbf
 </pre>
 
-It supports the same `--output-directory` and `--tar` options.
+It supports the same `--output-directory`, `--force` and `--tar` options.
 
 ### Option: `--sdf-step`
 
