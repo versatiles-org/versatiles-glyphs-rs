@@ -14,11 +14,11 @@ use std::{
 
 /// Manages a collection of fonts and provides methods to render glyphs
 /// and write metadata (index/families) files.
-pub struct FontManager<'a> {
+pub struct FontManager {
 	/// Mapping from a font identifier to a [`FontWrapper`].
 	///
 	/// Ordered, so fonts are always rendered and written sorted by identifier.
-	pub fonts: BTreeMap<String, FontWrapper<'a>>,
+	pub fonts: BTreeMap<String, FontWrapper>,
 	/// Whether to parallelize rendering operations.
 	pub parallel: bool,
 	/// Whether to write a range that is identical to an already written range
@@ -34,7 +34,7 @@ enum BlockOutput {
 	Link(String),
 }
 
-impl<'a> FontManager<'a> {
+impl FontManager {
 	/// Creates a new `FontManager` with the specified parallel rendering setting.
 	pub fn new(parallel: bool) -> Self {
 		Self {
@@ -104,7 +104,7 @@ impl<'a> FontManager<'a> {
 	/// is not rendered, but written as a hardlink to that earlier block. This happens
 	/// when several fonts share fallback files, e.g. an italic face that falls back
 	/// to the upright CJK fonts.
-	pub fn render_glyphs(&'a self, writer: &mut Writer, renderer: &Renderer) -> Result<()> {
+	pub fn render_glyphs(&self, writer: &mut Writer, renderer: &Renderer) -> Result<()> {
 		let fonts = self
 			.fonts
 			.iter()
@@ -116,9 +116,9 @@ impl<'a> FontManager<'a> {
 	/// Renders a single font directly into the root of the writer, without a font directory.
 	///
 	/// Uses the rendering settings of this manager (e.g. [`Self::parallel`]), but not its fonts.
-	pub fn render_font<'f>(
+	pub fn render_font(
 		&self,
-		font: &'f FontWrapper<'f>,
+		font: &FontWrapper,
 		writer: &mut Writer,
 		renderer: &Renderer,
 	) -> Result<()> {
@@ -364,7 +364,7 @@ mod tests {
 
 	/// Two faces that share `Noto Sans Arabic` as fallback, like an italic face
 	/// falling back to upright fonts.
-	fn get_manager_with_shared_fallback<'a>(link_duplicates: bool) -> Result<FontManager<'a>> {
+	fn get_manager_with_shared_fallback(link_duplicates: bool) -> Result<FontManager> {
 		let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata");
 		let arabic = d.join("Noto Sans/Noto Sans Arabic - Regular.ttf");
 		let mut manager = FontManager::new(true);

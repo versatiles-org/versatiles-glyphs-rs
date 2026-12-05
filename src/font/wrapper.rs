@@ -12,14 +12,14 @@ use std::path::PathBuf;
 /// Each [`FontWrapper`] is effectively a "logical" font that can span
 /// multiple font files (e.g., for different languages).
 #[derive(Debug, Default)]
-pub struct FontWrapper<'a> {
+pub struct FontWrapper {
 	/// Collection of all font files that share the same logical font identity.
-	pub files: Vec<FontFileEntry<'a>>,
+	pub files: Vec<FontFileEntry>,
 }
 
-impl<'a> FontWrapper<'a> {
+impl FontWrapper {
 	/// Adds a single [`FontFileEntry`] to this wrapper.
-	pub fn add_file(&mut self, file: FontFileEntry<'a>) {
+	pub fn add_file(&mut self, file: FontFileEntry) {
 		self.files.push(file);
 	}
 
@@ -51,14 +51,14 @@ impl<'a> FontWrapper<'a> {
 	/// uncovered ranges turns that 404 into a valid empty response, so the client silently falls back
 	/// instead of warning. Codepoints outside the
 	/// BMP (`> 0xFFFF`) are ignored, since the clients only render the BMP.
-	pub fn get_blocks(&'a self) -> Vec<GlyphBlock<'a>> {
+	pub fn get_blocks(&self) -> Vec<GlyphBlock<'_>> {
 		/// Number of 256-codepoint blocks covering the Basic Multilingual Plane.
 		const BMP_BLOCK_COUNT: u32 = 0x1_0000 / GLYPH_BLOCK_SIZE;
 
 		// One block per BMP range, so even ranges this font doesn't cover are emitted.
 		let mut blocks = (0..BMP_BLOCK_COUNT)
 			.map(|i| GlyphBlock::new(i * GLYPH_BLOCK_SIZE))
-			.collect::<Vec<GlyphBlock<'a>>>();
+			.collect::<Vec<GlyphBlock<'_>>>();
 
 		// For each file, for each codepoint, place the codepoint into its corresponding block.
 		// The first file wins. Glyphs a file maps in `cmap` are placed before synthesized
@@ -112,16 +112,16 @@ impl<'a> FontWrapper<'a> {
 	}
 }
 
-impl<'a> From<FontFileEntry<'a>> for FontWrapper<'a> {
+impl From<FontFileEntry> for FontWrapper {
 	/// Creates a new [`FontWrapper`] from a single [`FontFileEntry`].
-	fn from(file: FontFileEntry<'a>) -> Self {
+	fn from(file: FontFileEntry) -> Self {
 		let mut font = FontWrapper::default();
 		font.add_file(file);
 		font
 	}
 }
 
-impl TryFrom<&[PathBuf]> for FontWrapper<'_> {
+impl TryFrom<&[PathBuf]> for FontWrapper {
 	type Error = anyhow::Error;
 
 	/// Attempts to create a new [`FontWrapper`] from a slice of file paths.
@@ -141,7 +141,7 @@ mod tests {
 	use super::*;
 
 	// Helper function to create a FontFileEntry from a known valid test font.
-	fn create_test_font_file_entry<'a>() -> FontFileEntry<'a> {
+	fn create_test_font_file_entry() -> FontFileEntry {
 		FontFileEntry::new(include_bytes!("../../testdata/Fira Sans - Regular.ttf").to_vec()).unwrap()
 	}
 

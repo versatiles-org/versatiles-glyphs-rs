@@ -7,18 +7,19 @@ use anyhow::{Context, Result};
 use std::{
 	collections::BTreeMap,
 	hash::{DefaultHasher, Hash, Hasher},
-	marker::PhantomPinned,
-	pin::Pin,
 	slice,
 };
 use ttf_parser::Face;
 
-/// A font file entry that holds raw font bytes, a parsed [`Face`], and font metadata.
-/// This structure is pinned to ensure safe references to the underlying font data.
+/// A font file: its raw bytes, the parsed [`Face`], and the font's metadata.
 #[derive(Debug)]
-pub struct FontFileEntry<'a> {
-	/// The parsed [`Face`] containing information like glyph count, names, and metrics.
-	pub face: Face<'a>,
+pub struct FontFileEntry {
+	/// The parsed font. It borrows from `data`, so it is declared first and dropped first.
+	///
+	/// The `'static` is not true: it lives only as long as `data`. That's why this field is
+	/// private and only handed out by [`Self::face`], with the lifetime of the borrow of
+	/// `self`.
+	face: Face<'static>,
 
 	/// The metadata extracted from the font, such as name, style, and other descriptors.
 	pub metadata: FontMetadata,
@@ -35,18 +36,11 @@ pub struct FontFileEntry<'a> {
 	/// [`synthesize_arabic_forms`].
 	pub synthesized: BTreeMap<u32, SynthesizedGlyph>,
 
-	/// Pinned backing storage for `face`'s borrowed slice.
-	///
-	/// Load-bearing despite never being read directly: dropping or moving it would
-	/// invalidate the `&'a [u8]` that `face` holds. Hence `#[allow(dead_code)]`.
-	#[allow(dead_code)]
-	data: Pin<Vec<u8>>,
-
-	/// Prevents movement of the struct after pinning.
-	_pin: PhantomPinned,
+	/// The raw font bytes that `face` borrows. Never read, changed or replaced after `new`.
+	_data: Vec<u8>,
 }
 
-impl<'a> FontFileEntry<'a> {
+impl FontFileEntry {
 	/// Creates a new [`FontFileEntry`] from raw bytes.
 	///
 	/// # Errors
@@ -56,22 +50,16 @@ impl<'a> FontFileEntry<'a> {
 		data.hash(&mut hasher);
 		let source_hash = hasher.finish();
 
-		let data = Pin::new(data);
-		// SAFETY: This builds a self-referential struct. The slice we hand to
-		// `Face::parse` borrows from the bytes owned by `data`. The borrow is
-		// safe because:
-		//   1. `data` is `Pin<Vec<u8>>` and exposed only by reference, so the
-		//      `Vec`'s heap allocation is never moved or reallocated for the
-		//      lifetime of the struct.
-		//   2. `_pin: PhantomPinned` makes the struct itself `!Unpin`, so safe
-		//      code cannot move `FontFileEntry` once constructed.
-		//   3. `data` is dropped together with `face` when the struct is
-		//      dropped, so the slice never outlives its backing storage.
-		// The lifetime parameter `'a` is only nominal here — nothing outside
-		// the struct provides it; it exists so `Face<'a>` can borrow the
-		// internal slice.
-		let slice: &'a [u8] = unsafe { slice::from_raw_parts(data.as_ptr(), data.len()) };
-		let face = Face::parse(slice, 0).context("Could not parse font data")?;
+		// SAFETY: `face` borrows the heap buffer of `data`, which is moved into the struct
+		// next to it. The buffer stays valid and unchanged for as long as the struct lives:
+		//   1. Moving a `Vec` moves only its pointer, never the buffer it points to.
+		//   2. `_data` is private and never accessed again, so the buffer is never
+		//      written, reallocated or freed while the struct lives.
+		//   3. `face` is declared before `_data`, so it is dropped first.
+		//   4. `face` is private, and `Self::face` returns it as `Face<'s>`, where `'s` is
+		//      the borrow of `self`. No `Face` borrowing the buffer can outlive the struct.
+		let bytes: &'static [u8] = unsafe { slice::from_raw_parts(data.as_ptr(), data.len()) };
+		let face = Face::parse(bytes, 0).context("Could not parse font data")?;
 		let mut metadata = FontMetadata::try_from(&face)?;
 		let synthesized = synthesize_arabic_forms(&face);
 		if !synthesized.is_empty() {
@@ -79,13 +67,17 @@ impl<'a> FontFileEntry<'a> {
 			metadata.codepoints.sort_unstable();
 		}
 		Ok(FontFileEntry {
-			data,
 			face,
 			metadata,
 			source_hash,
 			synthesized,
-			_pin: PhantomPinned,
+			_data: data,
 		})
+	}
+
+	/// The parsed font, borrowed for as long as `self` is.
+	pub fn face(&self) -> &Face<'_> {
+		&self.face
 	}
 
 	/// Renders the glyph for `codepoint`, from the font's `cmap` or, for an Arabic
@@ -95,9 +87,9 @@ impl<'a> FontFileEntry<'a> {
 	pub fn render_glyph(&self, renderer: &Renderer, codepoint: u32) -> Option<PbfGlyph> {
 		match self.synthesized.get(&codepoint) {
 			Some(glyph) => {
-				Some(renderer.render_parts(&self.face, codepoint, &glyph.parts, glyph.advance))
+				Some(renderer.render_parts(self.face(), codepoint, &glyph.parts, glyph.advance))
 			}
-			None => renderer.render_glyph(&self.face, codepoint),
+			None => renderer.render_glyph(self.face(), codepoint),
 		}
 	}
 }
@@ -112,7 +104,7 @@ mod tests {
 	fn test_font_file_entry_new_with_valid_font() {
 		let data = FIRA.to_vec();
 		let entry = FontFileEntry::new(data).unwrap();
-		assert_eq!(entry.face.number_of_glyphs(), 2677);
+		assert_eq!(entry.face().number_of_glyphs(), 2677);
 		assert_eq!(entry.metadata.generate_name(), "Fira Sans Regular");
 	}
 
@@ -156,7 +148,9 @@ mod tests {
 		let renderer = Renderer::new_precise();
 
 		for &codepoint in gsub_only.synthesized.keys() {
-			let expected = mapped.face.glyph_index(char::from_u32(codepoint).unwrap());
+			let expected = mapped
+				.face()
+				.glyph_index(char::from_u32(codepoint).unwrap());
 			assert!(expected.is_some(), "{codepoint:04X}");
 			assert_eq!(
 				gsub_only.render_glyph(&renderer, codepoint),

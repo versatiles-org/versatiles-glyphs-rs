@@ -128,7 +128,7 @@ pub fn build_index_json<'a>(iter: impl Iterator<Item = &'a String>) -> Result<Ve
 ///
 /// Returns an error if the encoding process fails.
 pub fn build_font_families_json<'a>(
-	iter: impl Iterator<Item = (&'a String, &'a FontWrapper<'a>)>,
+	iter: impl Iterator<Item = (&'a String, &'a FontWrapper)>,
 ) -> Result<Vec<u8>> {
 	let mut family_map = HashMap::<String, FontFamily>::new();
 	for (id, font) in iter {

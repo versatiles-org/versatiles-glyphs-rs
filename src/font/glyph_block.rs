@@ -15,7 +15,7 @@ pub struct GlyphBlock<'a> {
 	/// A map from the codepoint offset (`0..=255`) to the [`FontFileEntry`] that provides the glyph.
 	///
 	/// Ordered, so glyphs are always rendered and serialized by ascending codepoint.
-	pub glyphs: BTreeMap<u8, &'a FontFileEntry<'a>>,
+	pub glyphs: BTreeMap<u8, &'a FontFileEntry>,
 }
 
 impl<'a> GlyphBlock<'a> {
@@ -34,7 +34,7 @@ impl<'a> GlyphBlock<'a> {
 	///
 	/// This indicates that the specified codepoint (based on `start_index + char_index`)
 	/// will be rendered using the provided font face data.
-	pub fn set_glyph_font(&mut self, char_index: u8, font: &'a FontFileEntry<'a>) {
+	pub fn set_glyph_font(&mut self, char_index: u8, font: &'a FontFileEntry) {
 		self.glyphs.entry(char_index).or_insert(font);
 	}
 
@@ -147,7 +147,7 @@ mod tests {
 	const VALID_FONT: &[u8] = include_bytes!("../../testdata/Fira Sans - Regular.ttf");
 
 	// Helper to create a FontFileEntry from the test font bytes.
-	fn create_font_file_entry<'a>() -> FontFileEntry<'a> {
+	fn create_font_file_entry() -> FontFileEntry {
 		FontFileEntry::new(VALID_FONT.to_vec()).expect("Valid font should parse")
 	}
 
