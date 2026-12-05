@@ -5,13 +5,11 @@ use crate::{
 	utils::get_progress_bar,
 	writer::Writer,
 };
-use anyhow::Result;
+use anyhow::{bail, Context, Result};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
-use regex_lite::Regex;
 use std::{
 	collections::{btree_map::Entry, hash_map, BTreeMap, HashMap},
 	path::{Path, PathBuf},
-	sync::OnceLock,
 };
 
 /// Manages a collection of fonts and provides methods to render glyphs
@@ -53,7 +51,8 @@ impl<'a> FontManager<'a> {
 	pub fn add_path(&mut self, path: &Path) -> Result<()> {
 		let file_data = std::fs::read(path)?;
 		let file = FontFileEntry::new(file_data)?;
-		let id = name_to_id(&file.metadata.generate_name());
+		let id = name_to_id(&file.metadata.generate_name())
+			.with_context(|| format!("naming the font in {path:?}"))?;
 
 		match self.fonts.entry(id) {
 			Entry::Vacant(e) => {
@@ -81,7 +80,7 @@ impl<'a> FontManager<'a> {
 	///
 	/// Useful for merging multiple `.ttf` files under one key.
 	pub fn add_font_with_name(&mut self, name: &str, sources: &[PathBuf]) -> Result<()> {
-		let id = name_to_id(name);
+		let id = name_to_id(name)?;
 		match self.fonts.entry(id) {
 			Entry::Occupied(mut e) => e.get_mut().add_paths(sources)?,
 			Entry::Vacant(e) => {
@@ -212,13 +211,25 @@ impl<'a> FontManager<'a> {
 	}
 }
 
-/// Normalizes a font name into a lowercase, underscore-delimited string.
-fn name_to_id(name: &str) -> String {
-	static RE: OnceLock<Regex> = OnceLock::new();
-	let re = RE.get_or_init(|| Regex::new(r"[-_\s]+").expect("valid regex"));
+/// Normalizes a font name into an ID: lowercase letters and digits, with every run of other
+/// characters replaced by one underscore, e.g. `"Noto Sans (Bold)"` becomes `noto_sans_bold`.
+///
+/// The ID names a directory in the output, so it never contains `/`, `.` or `\`.
+///
+/// # Errors
+///
+/// Returns an error if the name has no letters or digits.
+fn name_to_id(name: &str) -> Result<String> {
 	let lower = name.to_lowercase();
-	let collapsed = re.replace_all(&lower, " ").trim().to_string();
-	collapsed.replace(' ', "_")
+	let id = lower
+		.split(|c: char| !c.is_alphanumeric())
+		.filter(|part| !part.is_empty())
+		.collect::<Vec<_>>()
+		.join("_");
+	if id.is_empty() {
+		bail!("font name {name:?} has no letters or digits");
+	}
+	Ok(id)
 }
 
 #[cfg(test)]
@@ -502,5 +513,34 @@ mod tests {
 			["index.json: [\"fira_sans_regular\",\"noto_sans_regular\"]"]
 		);
 		Ok(())
+	}
+
+	#[test]
+	fn test_name_to_id() {
+		let cases = [
+			("Noto Sans Regular", "noto_sans_regular"),
+			("Noto Sans - Bold Italic", "noto_sans_bold_italic"),
+			("  Fira__Sans  ", "fira_sans"),
+			("Font (Bold) 1.5", "font_bold_1_5"),
+			("Überschrift Ä", "überschrift_ä"),
+			("../../etc/x", "etc_x"),
+			("/abs/path", "abs_path"),
+			("a\\b", "a_b"),
+		];
+		for (name, id) in cases {
+			assert_eq!(name_to_id(name).unwrap(), id, "{name:?}");
+		}
+		for name in ["", "  ", "..", "/", "-_-"] {
+			assert!(name_to_id(name).is_err(), "{name:?}");
+		}
+	}
+
+	#[test]
+	fn test_add_font_with_name_rejects_empty_id() {
+		let mut manager = FontManager::new(false);
+		let err = manager
+			.add_font_with_name("..", &get_test_paths()[..1])
+			.unwrap_err();
+		assert!(err.to_string().contains("no letters or digits"), "{err}");
 	}
 }

@@ -5,7 +5,7 @@ mod dummy;
 mod file;
 mod tar;
 
-use anyhow::Result;
+use anyhow::{ensure, Result};
 
 trait WriterTrait
 where
@@ -53,16 +53,20 @@ impl<'a> Writer<'a> {
 
 	/// Writes the given bytes to a file with the given filename.
 	pub fn write_file(&mut self, filename: &str, bytes: &[u8]) -> Result<()> {
+		check_path(filename)?;
 		self.writer.write_file(filename, bytes)
 	}
 
 	/// Writes `filename` as a hardlink to `target`, a file that was already written.
 	pub fn write_link(&mut self, filename: &str, target: &str) -> Result<()> {
+		check_path(filename)?;
+		check_path(target)?;
 		self.writer.write_link(filename, target)
 	}
 
 	/// Writes an empty directory with the given name.
 	pub fn write_directory(&mut self, dirname: &str) -> Result<()> {
+		check_path(dirname.strip_suffix('/').unwrap_or(dirname))?;
 		self.writer.write_directory(dirname)
 	}
 
@@ -86,6 +90,17 @@ impl<'a> Writer<'a> {
 	}
 }
 
+/// Checks that `path` is a relative path that stays inside the output: `/`-separated
+/// components that are neither empty, `.` nor `..`, and no `\`.
+fn check_path(path: &str) -> Result<()> {
+	let valid = !path.contains('\\')
+		&& path
+			.split('/')
+			.all(|part| !part.is_empty() && part != "." && part != "..");
+	ensure!(valid, "invalid output path {path:?}");
+	Ok(())
+}
+
 impl Drop for Writer<'_> {
 	/// Best-effort finalization. Drop cannot return an error, so a failure
 	/// here is logged to stderr and the underlying I/O error is otherwise
@@ -99,5 +114,40 @@ impl Drop for Writer<'_> {
 			eprintln!("warning: writer finalize failed during drop: {e:#}");
 		}
 		self.finished = true;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn test_check_path() {
+		for path in ["index.json", "font/0-255.pbf", "a/b/c"] {
+			assert!(check_path(path).is_ok(), "{path:?}");
+		}
+		for path in [
+			"", "/abs", "a//b", "a/", ".", "./a", "..", "../a", "a/../b", "a\\b",
+		] {
+			assert!(check_path(path).is_err(), "{path:?}");
+		}
+	}
+
+	#[test]
+	fn test_writer_rejects_invalid_paths() {
+		let mut writer = Writer::new_dummy();
+		assert!(writer.write_directory("font/").is_ok());
+		assert!(writer.write_file("font/0-255.pbf", b"").is_ok());
+		assert!(writer
+			.write_link("font/256-511.pbf", "font/0-255.pbf")
+			.is_ok());
+
+		assert!(writer.write_directory("../font/").is_err());
+		assert!(writer.write_directory("/").is_err());
+		assert!(writer.write_file("../0-255.pbf", b"").is_err());
+		assert!(writer.write_file("/tmp/0-255.pbf", b"").is_err());
+		assert!(writer.write_link("font/a.pbf", "../b.pbf").is_err());
+		assert!(writer.write_link("../a.pbf", "font/b.pbf").is_err());
+		assert_eq!(writer.get_inner().unwrap().len(), 3);
 	}
 }
