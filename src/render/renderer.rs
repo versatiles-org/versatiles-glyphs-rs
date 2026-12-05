@@ -1,5 +1,8 @@
 use super::{
-	renderer_dummy::renderer_dummy, renderer_precise::renderer_precise, ring_builder::RingBuilder,
+	limits::{fit_factor, GlyphTooLarge},
+	renderer_dummy::renderer_dummy,
+	renderer_precise::renderer_precise,
+	ring_builder::RingBuilder,
 	RenderResult, BUFFER, GLYPH_SIZE,
 };
 use crate::{
@@ -81,6 +84,11 @@ impl Renderer {
 	///
 	/// Returns [`None`] if the bounding box is empty (e.g., no outline data).
 	///
+	/// # Errors
+	///
+	/// Returns [`GlyphTooLarge`] if the glyph's metrics, with `advance`, exceed MapLibre
+	/// Native's limits. That's checked before anything is allocated.
+	///
 	/// # Bbox rounding
 	///
 	/// The float bbox is converted to integer pixel bounds with `floor` on
@@ -89,33 +97,48 @@ impl Renderer {
 	/// pixel inside each edge — see the [module-level docs](super) for the
 	/// full discussion of this rounding artifact and why `BUFFER` is only
 	/// 3 pixels even though the SDF gradient extends to 8.
-	fn prepare_glyph(&self, rings: &Rings) -> Option<RenderResult> {
+	fn prepare_glyph(
+		&self,
+		rings: &Rings,
+		advance: u32,
+	) -> Result<Option<RenderResult>, GlyphTooLarge> {
 		let bbox = rings.get_bbox();
 
 		if bbox.is_empty() {
-			return None;
+			GlyphTooLarge::check(0, 0, 0, 0, advance)?;
+			return Ok(None);
 		}
 
-		// floor/ceil + BUFFER: the bitmap's content area is the integer cell
-		// containing `bbox`, padded by BUFFER pixels on every side for the SDF.
-		let x0 = bbox.min.x.floor() as i32 - BUFFER;
-		let y0 = bbox.min.y.floor() as i32 - BUFFER;
-		let x1 = bbox.max.x.ceil() as i32 + BUFFER;
-		let y1 = bbox.max.y.ceil() as i32 + BUFFER;
-		let width = (x1 - x0) as usize;
-		let height = (y1 - y0) as usize;
+		// floor/ceil: the integer cell containing `bbox`. In `i64` and saturating, so the
+		// absurd coordinates of a broken font can't overflow before they are checked.
+		let left = bbox.min.x.floor() as i64;
+		let bottom = bbox.min.y.floor() as i64;
+		let right = bbox.max.x.ceil() as i64;
+		let top = bbox.max.y.ceil() as i64;
+		GlyphTooLarge::check(
+			right.saturating_sub(left),
+			top.saturating_sub(bottom),
+			left,
+			top - GLYPH_SIZE as i64,
+			advance,
+		)?;
 
-		let glyph = RenderResult {
+		// The check limits every value to a few hundred pixels, so they fit in `i32`.
+		// The bitmap is the content cell, padded by BUFFER pixels on every side for the SDF.
+		let x0 = left as i32 - BUFFER;
+		let y0 = bottom as i32 - BUFFER;
+		let x1 = right as i32 + BUFFER;
+		let y1 = top as i32 + BUFFER;
+
+		Ok(Some(RenderResult {
 			x0,
 			y1,
 			x1,
 			y0,
-			width: width as u32,
-			height: height as u32,
+			width: (x1 - x0) as u32,
+			height: (y1 - y0) as u32,
 			bitmap: None,
-		};
-
-		Some(glyph)
+		}))
 	}
 
 	/// Renders a single glyph to a [`PbfGlyph`], given a font [`Face`],
@@ -127,28 +150,47 @@ impl Renderer {
 	///
 	/// # Return
 	///
-	/// Returns [`None`] if no corresponding glyph index can be found in `face`.
-	pub fn render_glyph(&self, face: &Face, index: u32) -> Option<PbfGlyph> {
-		let glyph_id = face.glyph_index(char::from_u32(index)?)?;
+	/// Returns `Ok(None)` if no corresponding glyph index can be found in `face`. A glyph
+	/// beyond MapLibre Native's limits is shrunk to fit, see [`RenderedGlyph::shrunk`].
+	///
+	/// # Errors
+	///
+	/// Returns [`GlyphTooLarge`] if the glyph doesn't fit even after shrinking, e.g. because
+	/// a broken font has non-finite coordinates. Its SDF is not computed then.
+	pub fn render_glyph(
+		&self,
+		face: &Face,
+		index: u32,
+	) -> Result<Option<RenderedGlyph>, GlyphTooLarge> {
+		let Some(glyph_id) = char::from_u32(index).and_then(|c| face.glyph_index(c)) else {
+			return Ok(None);
+		};
 		let advance = face.glyph_hor_advance(glyph_id).unwrap_or(0) as i32;
 		let part = GlyphPart {
 			glyph_id,
 			x: 0,
 			y: 0,
 		};
-		Some(self.render_parts(face, index, &[part], advance))
+		self.render_parts(face, index, &[part], advance).map(Some)
 	}
 
 	/// Renders the code point `index` drawn from one or more glyphs of `face`, each
 	/// moved by its offset, with `advance` in font units. Used for glyphs that a font
 	/// draws through shaping, see [`crate::font::SynthesizedGlyph`].
+	///
+	/// A glyph beyond MapLibre Native's limits is shrunk to fit, see [`RenderedGlyph::shrunk`].
+	///
+	/// # Errors
+	///
+	/// Returns [`GlyphTooLarge`] if the glyph doesn't fit even after shrinking, e.g. because
+	/// a broken font has non-finite coordinates. Its SDF is not computed then.
 	pub fn render_parts(
 		&self,
 		face: &Face,
 		index: u32,
 		parts: &[GlyphPart],
 		advance: i32,
-	) -> PbfGlyph {
+	) -> Result<RenderedGlyph, GlyphTooLarge> {
 		let scale = GLYPH_SIZE as f64 / face.units_per_em() as f64;
 
 		let mut rings = Rings::new();
@@ -164,11 +206,19 @@ impl Renderer {
 
 		// `* 0.95` matches the empirical scale used by other Mapbox-spec glyph
 		// pipelines (e.g. fontnik) so renderings line up with existing tiles.
-		let advance_float = advance.max(0) as f64 * scale * 0.95;
-		let advance = advance_float.round() as u32;
+		let mut advance_float = advance.max(0) as f64 * scale * 0.95;
+		let mut advance = advance_float.round() as u32;
 
 		if rings.is_empty() {
-			return PbfGlyph::empty(index, advance);
+			return Ok(match GlyphTooLarge::check(0, 0, 0, 0, advance) {
+				Ok(()) => RenderedGlyph::new(PbfGlyph::empty(index, advance), None),
+				Err(too_large) => {
+					let advance = fit_factor(&rings.get_bbox(), advance_float) * advance_float;
+					GlyphTooLarge::check(0, 0, 0, 0, advance.round() as u32)?;
+					let glyph = PbfGlyph::empty(index, advance.round() as u32);
+					RenderedGlyph::new(glyph, Some(too_large))
+				}
+			});
 		}
 
 		rings.scale(scale);
@@ -179,13 +229,29 @@ impl Renderer {
 		// advance cell. This sub-pixel shift is what makes the outline land at
 		// non-integer positions and feeds into the bbox rounding artifact
 		// described in `prepare_glyph` below.
-		let dx = (advance as f64 - advance_float) / 2.0;
+		let mut dx = (advance as f64 - advance_float) / 2.0;
 		rings.translate(&Point::new(dx, 0.0));
 
-		let mut glyph = if let Some(g) = self.prepare_glyph(&rings) {
-			g
-		} else {
-			return PbfGlyph::empty(index, advance);
+		let mut shrunk = None;
+		let prepared = match self.prepare_glyph(&rings, advance) {
+			Ok(prepared) => prepared,
+			Err(too_large) => {
+				// Shrink the outline and the advance around the origin, then place the
+				// outline in the new advance cell as above.
+				rings.translate(&Point::new(-dx, 0.0));
+				let factor = fit_factor(&rings.get_bbox(), advance_float);
+				rings.scale(factor);
+				advance_float *= factor;
+				advance = advance_float.round() as u32;
+				dx = (advance as f64 - advance_float) / 2.0;
+				rings.translate(&Point::new(dx, 0.0));
+				shrunk = Some(too_large);
+				self.prepare_glyph(&rings, advance).map_err(|_| too_large)?
+			}
+		};
+
+		let Some(mut glyph) = prepared else {
+			return Ok(RenderedGlyph::new(PbfGlyph::empty(index, advance), shrunk));
 		};
 
 		// Render the SDF
@@ -197,21 +263,41 @@ impl Renderer {
 		// Shift the SDF output to re-base the glyph
 		glyph.y1 -= GLYPH_SIZE;
 
-		glyph.into_pbf_glyph(index, advance)
+		Ok(RenderedGlyph::new(
+			glyph.into_pbf_glyph(index, advance),
+			shrunk,
+		))
+	}
+}
+
+/// A glyph rendered by [`Renderer`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenderedGlyph {
+	/// The glyph, ready to be written.
+	pub glyph: PbfGlyph,
+
+	/// The metrics the glyph had before it was shrunk to fit MapLibre Native's limits, or
+	/// [`None`] if it fit as it was. See [`GlyphTooLarge`].
+	pub shrunk: Option<GlyphTooLarge>,
+}
+
+impl RenderedGlyph {
+	fn new(glyph: PbfGlyph, shrunk: Option<GlyphTooLarge>) -> Self {
+		Self { glyph, shrunk }
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::utils::bitmap_as_ascii_art;
+	use crate::{geometry::Ring, utils::bitmap_as_ascii_art};
 
 	const TEST_FONT: &[u8] = include_bytes!("../../testdata/Fira Sans - Regular.ttf");
 
 	fn get_glyph(index: u32) -> PbfGlyph {
 		let face = Face::parse(TEST_FONT, 0).unwrap();
 		let renderer = Renderer::new_precise();
-		let glyph = renderer.render_glyph(&face, index).unwrap();
+		let glyph = renderer.render_glyph(&face, index).unwrap().unwrap().glyph;
 
 		if let Some(bitmap) = &glyph.bitmap {
 			assert_eq!(bitmap.len() as u32, (glyph.width + 6) * (glyph.height + 6));
@@ -235,7 +321,10 @@ mod tests {
 			}
 		};
 		for index in 0..0x250 {
-			if let Some(g) = renderer.render_glyph(&face, index) {
+			if let Some(RenderedGlyph { glyph: g, shrunk }) =
+				renderer.render_glyph(&face, index).unwrap()
+			{
+				assert_eq!(shrunk, None);
 				feed(&g.id.to_le_bytes());
 				feed(&g.width.to_le_bytes());
 				feed(&g.height.to_le_bytes());
@@ -285,7 +374,8 @@ mod tests {
 		let face = Face::parse(TEST_FONT, 0).unwrap();
 		let render_all = |renderer: &Renderer| {
 			(0x20..0x180)
-				.filter_map(|index| renderer.render_glyph(&face, index))
+				.filter_map(|index| renderer.render_glyph(&face, index).unwrap())
+				.map(|rendered| rendered.glyph)
 				.collect::<Vec<_>>()
 		};
 		let exact = render_all(&Renderer::new_precise());
@@ -435,5 +525,108 @@ mod tests {
 				"          ░░░░░░░░░░░░░░  "
 			]
 		);
+	}
+
+	/// `count` copies of "W" side by side, `spacing` font units apart, like a wide ligature.
+	fn render_ws(renderer: &Renderer, count: i32, spacing: i32) -> RenderedGlyph {
+		let face = Face::parse(TEST_FONT, 0).unwrap();
+		let glyph_id = face.glyph_index('W').unwrap();
+		let parts = (0..count)
+			.map(|i| GlyphPart {
+				glyph_id,
+				x: i * spacing,
+				y: 0,
+			})
+			.collect::<Vec<_>>();
+		renderer
+			.render_parts(&face, 0xE000, &parts, count * spacing)
+			.unwrap()
+	}
+
+	/// Asserts that MapLibre Native accepts the glyph, and that its bitmap has the right size.
+	fn assert_fits(glyph: &PbfGlyph) {
+		assert!(glyph.width < 256 && glyph.height < 256, "{glyph:?}");
+		assert!((-128..128).contains(&glyph.left), "{glyph:?}");
+		assert!((-128..128).contains(&glyph.top), "{glyph:?}");
+		assert!(glyph.advance < 256, "{glyph:?}");
+		if let Some(bitmap) = &glyph.bitmap {
+			assert_eq!(bitmap.len() as u32, (glyph.width + 6) * (glyph.height + 6));
+		}
+	}
+
+	#[test]
+	fn test_glyph_within_limits_is_unchanged() {
+		// Fira Sans has 1000 units per em, so a "W" (~700 units) is ~17 px wide at 24 px.
+		let rendered = render_ws(&Renderer::new_precise(), 10, 1000);
+		assert_eq!(rendered.shrunk, None);
+		assert!(rendered.glyph.width > 200, "{}", rendered.glyph.width);
+		assert_fits(&rendered.glyph);
+	}
+
+	#[test]
+	fn test_too_wide_glyph_is_shrunk_to_fit() {
+		for renderer in [Renderer::new_precise(), Renderer::new_dummy()] {
+			let RenderedGlyph { glyph, shrunk } = render_ws(&renderer, 12, 1000);
+			let before = shrunk.unwrap();
+			assert!(before.width >= 256 && before.advance >= 256, "{before:?}");
+			assert_fits(&glyph);
+			// Shrunk just enough, not more.
+			assert!(glyph.width >= 250, "{glyph:?}");
+			assert!(glyph.height < before.height as u32, "{glyph:?}");
+		}
+	}
+
+	#[test]
+	fn test_glyph_far_from_cursor_is_shrunk_to_fit() {
+		let face = Face::parse(TEST_FONT, 0).unwrap();
+		let glyph_id = face.glyph_index('W').unwrap();
+		let renderer = Renderer::new_precise();
+		let far = |x: i32, y: i32| {
+			let part = GlyphPart { glyph_id, x, y };
+			let rendered = renderer.render_parts(&face, 0xE000, &[part], 500).unwrap();
+			assert_fits(&rendered.glyph);
+			rendered.shrunk
+		};
+		assert_eq!(far(0, 0), None);
+		assert!(far(6000, 0).unwrap().left >= 128);
+		assert!(far(-6000, 0).unwrap().left < -128);
+		assert!(far(0, 6000).unwrap().top >= 128);
+		assert!(far(0, -6000).unwrap().top < -128);
+		// Absurd coordinates neither overflow nor end up beyond the limits.
+		assert!(far(i32::MAX / 2, i32::MIN / 2).unwrap().left > 1_000_000);
+	}
+
+	#[test]
+	fn test_empty_glyph_with_too_large_advance_is_shrunk() {
+		let face = Face::parse(TEST_FONT, 0).unwrap();
+		let renderer = Renderer::new_precise();
+		// No parts: an empty glyph, which only has an advance.
+		let rendered = renderer.render_parts(&face, 0x20, &[], 10_000).unwrap();
+		assert_eq!((rendered.glyph.advance, rendered.shrunk), (228, None));
+		let rendered = renderer.render_parts(&face, 0x20, &[], 20_000).unwrap();
+		assert_eq!(rendered.glyph.advance, 254);
+		assert_eq!(rendered.shrunk.unwrap().advance, 456);
+	}
+
+	#[test]
+	fn test_prepare_glyph_checks_limits() {
+		let renderer = Renderer::new_precise();
+		let rings = |points: &[(f64, f64)]| {
+			let mut ring = Ring::new();
+			for &(x, y) in points {
+				ring.add_point(Point::new(x, y));
+			}
+			let mut rings = Rings::new();
+			rings.rings.push(ring);
+			rings
+		};
+		let fits = rings(&[(0.0, 0.0), (254.0, 0.0), (254.0, 20.0)]);
+		assert!(renderer.prepare_glyph(&fits, 100).unwrap().is_some());
+		assert!(renderer.prepare_glyph(&fits, 256).is_err());
+		let wide = rings(&[(0.0, 0.0), (255.5, 0.0), (255.5, 20.0)]);
+		assert_eq!(renderer.prepare_glyph(&wide, 100).unwrap_err().width, 256);
+		let absurd = rings(&[(-1e300, -1e300), (1e300, 1e300)]);
+		let err = renderer.prepare_glyph(&absurd, 100).unwrap_err();
+		assert_eq!((err.width, err.left), (i64::MAX, i64::MIN));
 	}
 }

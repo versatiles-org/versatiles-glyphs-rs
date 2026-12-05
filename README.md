@@ -23,6 +23,7 @@ VersaTiles Glyphs tries to:
 - Render Bezier curves with more than enough line segments.
 - Compensates for rounding errors by shifting the glyphs by sub-pixel distances in the right direction, since the PBF values for `left`, `top` and `advance` must be integers.
 - Fill in the Arabic presentation forms that MapLibre looks up (the forms of each letter and the lam-alef ligatures) when a font only reaches them through its GSUB table, so MapLibre draws joined Arabic with fonts like Lateef, Scheherazade New or Reem Kufi.
+- Shrink the rare glyphs beyond the limits of MapLibre Native (e.g. the wide ligature ﷽ in bold fonts) just enough to fit, with a warning, because Native would drop them.
 - Have no wrappers of external, unmaintained code.
 - Have simple and straightforward build steps.
 - Be actively maintained, any contributions are welcome.

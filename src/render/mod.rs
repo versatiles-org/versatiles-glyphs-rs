@@ -67,6 +67,7 @@ const SDF_RADIUS: f64 = 8.0;
 /// SDF zero-crossing offset, in the 0..=255 byte range used by the bitmap.
 const CUTOFF: f64 = 0.25 * 256.0;
 
+mod limits;
 mod renderer;
 mod renderer_dummy;
 mod renderer_precise;
@@ -74,5 +75,7 @@ mod result;
 mod ring_builder;
 mod rtree_segments;
 
-pub use renderer::{Renderer, MAX_SDF_STEP};
+#[allow(unused_imports)] // Public API; the binary only meets it through `FontFileEntry`.
+pub use limits::GlyphTooLarge;
+pub use renderer::{RenderedGlyph, Renderer, MAX_SDF_STEP};
 pub use result::RenderResult;

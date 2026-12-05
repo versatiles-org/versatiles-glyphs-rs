@@ -2,7 +2,10 @@ use super::{
 	arabic_forms::{synthesize_arabic_forms, SynthesizedGlyph},
 	metadata::FontMetadata,
 };
-use crate::{protobuf::PbfGlyph, render::Renderer};
+use crate::{
+	protobuf::PbfGlyph,
+	render::{RenderedGlyph, Renderer},
+};
 use anyhow::{Context, Result};
 use std::{
 	collections::BTreeMap,
@@ -83,13 +86,39 @@ impl FontFileEntry {
 	/// Renders the glyph for `codepoint`, from the font's `cmap` or, for an Arabic
 	/// presentation form the font does not map, from its [`Self::synthesized`] glyphs.
 	///
-	/// Returns [`None`] if the font has no glyph for `codepoint`.
+	/// A glyph beyond MapLibre Native's limits is shrunk to fit (see
+	/// [`GlyphTooLarge`](crate::render::GlyphTooLarge)), with a warning that names the font
+	/// and the code point.
+	///
+	/// Returns [`None`] if the font has no glyph for `codepoint`, or, with a warning, if the
+	/// glyph doesn't fit even after shrinking.
 	pub fn render_glyph(&self, renderer: &Renderer, codepoint: u32) -> Option<PbfGlyph> {
-		match self.synthesized.get(&codepoint) {
-			Some(glyph) => {
-				Some(renderer.render_parts(self.face(), codepoint, &glyph.parts, glyph.advance))
-			}
+		let result = match self.synthesized.get(&codepoint) {
+			Some(glyph) => renderer
+				.render_parts(self.face(), codepoint, &glyph.parts, glyph.advance)
+				.map(Some),
 			None => renderer.render_glyph(self.face(), codepoint),
+		};
+		let name = || self.metadata.generate_name();
+		match result {
+			Ok(Some(RenderedGlyph {
+				glyph,
+				shrunk: Some(before),
+			})) => {
+				eprintln!(
+					"warning: shrinking U+{codepoint:04X} of {:?} to {}×{} px with advance {}: {before}",
+					name(),
+					glyph.width,
+					glyph.height,
+					glyph.advance
+				);
+				Some(glyph)
+			}
+			Ok(rendered) => rendered.map(|rendered| rendered.glyph),
+			Err(err) => {
+				eprintln!("warning: skipping U+{codepoint:04X} of {:?}: {err}", name());
+				None
+			}
 		}
 	}
 }
@@ -166,5 +195,32 @@ mod tests {
 		let invalid_data = vec![0x00, 0x01, 0x02];
 		let result = FontFileEntry::new(invalid_data);
 		assert_eq!(result.unwrap_err().to_string(), "Could not parse font data");
+	}
+
+	#[test]
+	fn test_glyph_too_large_is_shrunk() {
+		let mut entry = FontFileEntry::new(FIRA.to_vec()).unwrap();
+		let glyph_id = entry.face().glyph_index('W').unwrap();
+		// A "ligature" of twelve "W"s, ~290 px wide, beyond MapLibre Native's limits.
+		let parts = (0..12)
+			.map(|i| crate::font::GlyphPart {
+				glyph_id,
+				x: i * 1000,
+				y: 0,
+			})
+			.collect();
+		entry.synthesized.insert(
+			0xE000,
+			SynthesizedGlyph {
+				parts,
+				advance: 12_000,
+			},
+		);
+
+		let renderer = Renderer::new_precise();
+		let glyph = entry.render_glyph(&renderer, 0xE000).unwrap();
+		assert!(glyph.width >= 250 && glyph.width < 256, "{}", glyph.width);
+		assert!(glyph.advance < 256, "{}", glyph.advance);
+		assert!(entry.render_glyph(&renderer, 'W' as u32).is_some());
 	}
 }
