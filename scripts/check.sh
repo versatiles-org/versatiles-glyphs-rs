@@ -15,6 +15,13 @@ if [ $? -ne 0 ]; then
 	exit 1
 fi
 
+echo "cargo clippy without the cli feature"
+result=$(CARGO_TERM_COLOR=always cargo clippy --lib --tests --no-default-features -- -D warnings 2>&1)
+if [ $? -ne 0 ]; then
+	echo -e "$result\nERROR DURING: cargo clippy --no-default-features"
+	exit 1
+fi
+
 echo "cargo clippy"
 result=$(CARGO_TERM_COLOR=always cargo clippy --all-features --all-targets -- -W missing_docs -D warnings 2>&1)
 if [ $? -ne 0 ]; then
