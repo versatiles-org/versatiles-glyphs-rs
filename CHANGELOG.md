@@ -3,6 +3,34 @@
 All notable changes to this project are documented in this file.
 It is generated from the commit history by [git-cliff](https://git-cliff.org).
 
+## v0.11.0 - 2026-12-05
+
+### 🚀 Features
+- Render the supplementary-plane ranges a font covers (closes #25)
+- Warn when a variable font is rendered (closes #28)
+- Write the name and range of every glyph range
+
+### 🐛 Bug Fixes
+- Write accurate help texts and align the ASCII art (closes #27)
+- Build the library without the cli feature (closes #26)
+- Update package versions and checksums in Cargo.lock
+- Shrink glyphs beyond MapLibre Native's limits to fit (closes #24)
+- Build font IDs only from letters and digits
+- Keep a non-empty output directory unless --force is given (closes #22)
+
+### 🚜 Refactoring
+- Let FontFileEntry own its font data without a lifetime parameter
+
+### 📚 Documentation
+- Describe the written fontstack name and range correctly
+- Note that versatiles-fonts and versatiles-frontend need releases after a glyph change
+
+### ⚙️ Build & CI
+- Check dependencies with cargo deny instead of cargo audit (#23)
+- Pin release tools and actions, scope permissions per job, attest release archives
+
+**Full Changelog**: https://github.com/versatiles-org/versatiles-glyphs-rs/compare/v0.10.2...v0.11.0
+
 ## v0.10.2 - 2026-11-27
 
 ### 🚀 Features
