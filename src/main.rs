@@ -14,7 +14,10 @@ mod writer;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-/// Top-level CLI options.
+/// Renders SDF glyphs for MapLibre and Mapbox maps from TrueType and OpenType fonts.
+///
+/// `recurse` converts whole directories of fonts into glyph sets, `merge` combines font files
+/// into a single font, and `debug` prints the metrics of rendered glyphs.
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about, propagate_version = true)]
 struct Cli {
@@ -23,14 +26,13 @@ struct Cli {
 	command: Commands,
 }
 
-/// Enumeration of subcommands.
+// The help text of each subcommand is the doc comment of its `Subcommand` struct. A doc comment
+// on a variant here would replace it.
 #[derive(Subcommand, Debug)]
+#[allow(missing_docs)]
 enum Commands {
-	/// Merge subcommand.
 	Merge(commands::merge::Subcommand),
-	/// Recurse subcommand.
 	Recurse(commands::recurse::Subcommand),
-	/// Merge subcommand.
 	Debug(commands::debug::Subcommand),
 }
 

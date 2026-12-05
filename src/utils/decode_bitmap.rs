@@ -53,7 +53,7 @@ pub fn bitmap_as_digit_art(bitmap: &[u8], width: usize) -> Vec<String> {
 /// assert_eq!(
 ///     rows,
 ///     vec![
-///         "  ░░▒▒▓▓█"
+///         "  ░░▒▒▓▓██"
 ///     ]
 /// );
 /// ```
@@ -68,11 +68,24 @@ pub fn bitmap_as_ascii_art(bitmap: &[u8], width: usize) -> Vec<String> {
 						61..=120 => "░░",
 						121..=180 => "▒▒",
 						181..=240 => "▓▓",
-						_ => "█",
+						_ => "██",
 					})
 				})
 				.collect::<Vec<String>>()
 				.join("")
 		})
 		.collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn test_bitmap_as_ascii_art() {
+		let rows = bitmap_as_ascii_art(&[0, 64, 128, 192, 255, 255, 0, 0, 0, 0], 5);
+		assert_eq!(rows, ["  ░░▒▒▓▓██", "██        "]);
+		// Every pixel is two characters wide, so all rows have the same length.
+		assert!(rows.iter().all(|row| row.chars().count() == 10));
+	}
 }

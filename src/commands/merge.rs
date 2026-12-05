@@ -6,22 +6,22 @@ use std::{
 	path::{self, PathBuf},
 };
 
-/// Subcommand arguments for merging font files.
-#[derive(clap::Args, Debug)]
-#[command(arg_required_else_help = true, disable_version_flag = true)]
 /// Merges one or more font files into a single font and writes its glyphs.
 ///
-/// Sometimes fonts have to be split into multiple files since all characters for arabic, chinese, etc. do not fit in a single file.
-/// This command merges all files into one font, regardless of their names, and writes its glyph ranges
-/// (`{start}-{end}.pbf`) directly into the output directory or tar, without a font directory, `index.json` or `font_families.json`.
-/// If several files contain the same character, the file listed first wins.
+/// Use it when a font is split into several files, e.g. one per script (Arabic, Chinese, …).
+/// All files become one font, whatever their names. If several files contain the same
+/// character, the file listed first wins. The glyph ranges ({start}-{end}.pbf) are written
+/// directly into the output, without a font directory, index.json or font_families.json.
 ///
-/// # Examples
-///
-/// ```bash
-/// versatiles_glyphs merge -o output font.ttf
-/// versatiles_glyphs merge -o output font.ttf font_arabic.ttf font_chinese.ttf
-/// ```
+/// Examples:
+///   versatiles_glyphs merge -o glyphs/noto_sans_regular font.ttf
+///   versatiles_glyphs merge -t font.ttf font_arabic.ttf font_chinese.ttf > glyphs.tar
+#[derive(clap::Args, Debug)]
+#[command(
+	arg_required_else_help = true,
+	disable_version_flag = true,
+	verbatim_doc_comment
+)]
 pub struct Subcommand {
 	/// One or more font files to merge and convert. Earlier files take precedence.
 	#[arg(num_args=1..)]

@@ -10,27 +10,22 @@ enum Format {
 	Tsv,
 }
 
-/// Subcommand arguments for recursively scanning font files.
+/// Prints the metrics of all glyphs in a directory of rendered glyph ranges.
+///
+/// Reads the {start}-{end}.pbf files of one font, e.g. glyphs/noto_sans_regular, and prints one
+/// row per glyph: codepoint, width, height, left, top, advance and bitmap_size.
+///
+/// Examples:
+///   versatiles_glyphs debug glyphs/noto_sans_regular
+///   versatiles_glyphs debug -f tsv glyphs/noto_sans_regular > metrics.tsv
 #[derive(clap::Args, Debug)]
-#[command(arg_required_else_help = true)]
-/// Recursively scans directories for `.ttf` or `.otf` files and converts them.
-///
-/// If a directory contains a "fonts.json" file, it will be used to configure the conversion.
-/// A "fonts.json" has the structure: { name: string, sources: string[] }[] where:
-///   - name: the name of the font, like "Noto Sans Regular".
-///   - sources: the list of font files to merge, relative to the directory.
-///
-/// # Examples
-///
-/// ```bash
-/// versatiles_glyphs recurse -o glyphs my_font_directory
-/// versatiles_glyphs recurse -t another_directory
-/// ```
+#[command(arg_required_else_help = true, verbatim_doc_comment)]
 pub struct Subcommand {
-	/// Directories to scan for font files.
+	/// Directory with the glyph ranges of one font.
 	#[arg()]
 	glyph_directory: PathBuf,
 
+	/// Output format.
 	#[arg(short, long, default_value = "csv")]
 	format: Format,
 }

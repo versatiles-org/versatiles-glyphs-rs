@@ -8,22 +8,22 @@ use std::{
 	path::{self, Path, PathBuf},
 };
 
-/// Subcommand arguments for recursively scanning font files.
-#[derive(clap::Args, Debug)]
-#[command(arg_required_else_help = true)]
-/// Recursively scans directories for `.ttf` or `.otf` files and converts them.
+/// Scans directories for .ttf and .otf files and converts each font into a glyph set.
 ///
-/// If a directory contains a "fonts.json" file, it will be used to configure the conversion.
-/// A "fonts.json" has the structure: { name: string, sources: string[] }[] where:
+/// Files are grouped into fonts by the names inside them, so a font split into several files
+/// (e.g. one per script) becomes one glyph set. Writes one directory per font, plus index.json
+/// and font_families.json.
+///
+/// If a directory contains a fonts.json, its fonts are used instead of the files found there.
+/// It has the structure { name: string, sources: string[] }[], where:
 ///   - name: the name of the font, like "Noto Sans Regular".
-///   - sources: the list of font files to merge, relative to the directory.
+///   - sources: the font files to merge, relative to the directory. Earlier files win.
 ///
-/// # Examples
-///
-/// ```bash
-/// versatiles_glyphs recurse -o glyphs my_font_directory
-/// versatiles_glyphs recurse -t another_directory
-/// ```
+/// Examples:
+///   versatiles_glyphs recurse -o glyphs fonts/
+///   versatiles_glyphs recurse -t fonts/ | gzip -9 > glyphs.tar.gz
+#[derive(clap::Args, Debug)]
+#[command(arg_required_else_help = true, verbatim_doc_comment)]
 pub struct Subcommand {
 	/// Directories to scan for font files.
 	#[arg(num_args=1..)]
