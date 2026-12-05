@@ -1,0 +1,33 @@
+# Policy for `cargo deny check`, run in CI: known advisories, licences and sources of all
+# dependencies. An exception needs a reason here.
+
+[graph]
+all-features = true
+
+[advisories]
+unsound = "all"
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+	# Every font goes through these two crates. The move to skrifa and harfrust is #23.
+	{ id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained, no known flaw; replaced in #23" },
+	{ id = "RUSTSEC-2026-0206", reason = "rustybuzz is unmaintained, no known flaw; replaced in #23" },
+]
+
+[licenses]
+allow = [
+	"Apache-2.0",
+	"MIT",
+	"Unicode-3.0",
+	"Unlicense",
+	"Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -21,6 +21,21 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Known advisories, licences and sources of all dependencies, as set in deny.toml. This job
+  # can turn red without a change in the repository, when an advisory is published for a
+  # dependency; the weekly schedule above catches that.
+  deny:
+    name: "Dependencies"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Check dependencies
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+        with:
+          command: check
+
   test:
     name: "Test"
     runs-on: ubuntu-latest
@@ -68,12 +83,6 @@ jobs:
         run: cargo doc --no-deps --all-features
         env:
           RUSTDOCFLAGS: "-D warnings"
-
-      - name: Install cargo-audit
-        uses: taiki-e/install-action@cargo-audit
-
-      - name: Run cargo audit
-        run: cargo audit
 
       - name: Install Cargo Coverage
         uses: taiki-e/install-action@cargo-llvm-cov
