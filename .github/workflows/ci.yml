@@ -122,12 +122,18 @@ jobs:
           key: ${{ runner.os }}-cargo-wasm-${{ hashFiles('**/Cargo.lock') }}
 
       # wasm-bindgen-cli must match the wasm-bindgen crate exactly, so its version is read
-      # from the crate's Cargo.toml. With a cached ~/.cargo/bin, `cargo install` is a no-op.
+      # from the crate's Cargo.toml. The cache restores ~/.cargo/bin but not cargo's record of
+      # what it installed there, so `cargo install` would refuse to overwrite a cached binary:
+      # skip it if the right version is there, and replace any other version with --force.
       - name: Install wasm-bindgen-cli
         run: |
           version="$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' versatiles_glyphs_wasm/Cargo.toml)"
           [ -n "$version" ] || { echo "::error::no exact wasm-bindgen version in versatiles_glyphs_wasm/Cargo.toml"; exit 1; }
-          cargo install wasm-bindgen-cli --version "$version" --locked
+          if [ "$(wasm-bindgen --version 2>/dev/null)" = "wasm-bindgen $version" ]; then
+            echo "wasm-bindgen $version is cached."
+          else
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+          fi
 
       - name: Run clippy
         run: cargo clippy -p versatiles_glyphs_wasm --target wasm32-unknown-unknown -- -W missing_docs -D warnings
