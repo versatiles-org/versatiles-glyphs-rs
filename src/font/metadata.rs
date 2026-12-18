@@ -11,7 +11,7 @@ use std::{
 };
 use ttf_parser::{name_id, Face};
 
-use super::parse_font_name;
+use super::parse_font_name::parse;
 
 /// Stores extracted font properties such as `family`, `style`, and `weight`,
 /// along with a set of all supported codepoints.
@@ -22,8 +22,16 @@ pub struct FontMetadata {
 	/// reads it, hence the `#[allow(dead_code)]`.
 	#[allow(dead_code)]
 	pub name: String,
-	/// The family portion of the font name (e.g. "Noto Sans").
+	/// The family portion of the font name (e.g. "Noto Sans"), with script words like
+	/// "Arabic" removed, so that the files of a font split by script share one family.
 	pub family: String,
+	/// The family as the font names it, without weight and width words but with script
+	/// words (e.g. "Noto Sans Arabic"). A family in a `fonts.json` refers to this name.
+	///
+	/// Read by the `commands::recurse` module in the bin target; the lib never
+	/// reads it, hence the `#[allow(dead_code)]`.
+	#[allow(dead_code)]
+	pub exact_family: String,
 	/// All codepoints supported by this font.
 	pub codepoints: Vec<u32>,
 	/// Font style, typically "normal" or "italic".
@@ -97,8 +105,9 @@ impl TryFrom<&Face<'_>> for FontMetadata {
 		let get = |id: u16| map.get(&id).unwrap_or(&String::from("")).to_owned();
 
 		let name = get(name_id::FAMILY);
-		let (family, style, weight, width) =
-			parse_font_name(name.clone(), get(name_id::POST_SCRIPT_NAME));
+		let ps_name = get(name_id::POST_SCRIPT_NAME);
+		let (family, style, weight, width) = parse(&name, &ps_name, true);
+		let (exact_family, ..) = parse(&name, &ps_name, false);
 
 		let mut codepoints = HashSet::<u32>::new();
 		let table = face
@@ -120,6 +129,7 @@ impl TryFrom<&Face<'_>> for FontMetadata {
 		Ok(FontMetadata {
 			name,
 			family,
+			exact_family,
 			codepoints,
 			style,
 			weight,

@@ -1,12 +1,13 @@
 use super::render_args::RenderArgs;
-use crate::font::FontManager;
-use anyhow::{Context, Result};
+use crate::font::{closest_face, FontManager, FontMetadata};
+use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::{
 	fs,
 	io::Write,
 	path::{self, Path, PathBuf},
 };
+use ttf_parser::Face;
 
 /// Scans directories for .ttf and .otf files and converts each font into a glyph set.
 ///
@@ -15,9 +16,19 @@ use std::{
 /// and font_families.json.
 ///
 /// If a directory contains a fonts.json, its fonts are used instead of the files found there.
-/// It has the structure { name: string, sources: string[] }[], where:
-///   - name: the name of the font, like "Noto Sans Regular".
-///   - sources: the font files to merge, relative to the directory. Earlier files win.
+/// It is a list, and each entry is one of two kinds:
+///   - { name: string, sources: string[] }: one font, made of the files listed.
+///       - name: the name of the font, like "Noto Sans Regular".
+///       - sources: the font files to merge, relative to the directory. Earlier files win.
+///   - { family: string, fallbacks: string[] }: every face of a family in the directory.
+///       - family: the family, like "Noto Sans". Each of its files becomes a font.
+///         An italic font falls back to the closest upright face of the family first.
+///       - fallbacks: families that fill in the characters the family lacks, like
+///         "Noto Sans Arabic". Each font gets the face of each fallback family that fits it
+///         best, as in CSS: the same width, then the same style, then the nearest weight.
+///         An italic face without an italic fallback gets the upright one.
+///
+/// Families are named as in the font files, without weight and width words.
 ///
 /// Examples:
 ///   versatiles_glyphs recurse -o glyphs fonts/
@@ -49,13 +60,34 @@ pub struct Subcommand {
 	link_duplicates: bool,
 }
 
-/// Describes the structure of a `fonts.json` for merged font sets.
+/// One entry of a `fonts.json`.
 #[derive(Debug, Deserialize)]
-struct FontConfig {
+#[serde(untagged)]
+enum FontConfig {
+	/// One font, made of the files listed.
+	Font(FontSources),
+	/// Every face of a family, each with the closest faces of its fallback families.
+	Family(FamilyFallbacks),
+}
+
+/// A font made of the files listed.
+#[derive(Debug, Deserialize)]
+struct FontSources {
 	/// Descriptive name for the font or set of merged fonts.
 	name: String,
 	/// Paths to `.ttf` / `.otf` files, relative to the containing folder.
 	sources: Vec<String>,
+}
+
+/// A family whose faces are found in the directory, completed by fallback families.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FamilyFallbacks {
+	/// The family whose faces become fonts, as in [`FontMetadata::exact_family`].
+	family: String,
+	/// Families to take the characters from that `family` lacks, in order of precedence.
+	#[serde(default)]
+	fallbacks: Vec<String>,
 }
 
 /// Executes the recurse subcommand logic.
@@ -99,28 +131,136 @@ fn scan(path: &Path, font_manager: &mut FontManager) -> Result<()> {
 		if font_file.exists() {
 			let data =
 				fs::read(&font_file).with_context(|| format!("Failed to read {font_file:?}"))?;
-			let configs = serde_json::from_slice::<Vec<FontConfig>>(&data)?;
+			let configs = serde_json::from_slice::<Vec<FontConfig>>(&data)
+				.with_context(|| format!("Failed to parse {font_file:?}"))?;
 
-			for c in configs {
-				font_manager.add_font_with_name(
-					&c.name,
-					&c.sources
-						.iter()
-						.map(|src| path.join(src))
-						.collect::<Vec<_>>(),
-				)?;
+			// The faces in the directory, read only if a family entry needs them.
+			let mut faces: Option<Vec<(PathBuf, FontMetadata)>> = None;
+			for config in configs {
+				match config {
+					FontConfig::Font(c) => font_manager.add_font_with_name(
+						&c.name,
+						&c.sources
+							.iter()
+							.map(|src| path.join(src))
+							.collect::<Vec<_>>(),
+					)?,
+					FontConfig::Family(c) => {
+						if faces.is_none() {
+							faces = Some(read_faces(path)?);
+						}
+						add_family(&c, faces.as_deref().unwrap_or_default(), font_manager).with_context(
+							|| format!("Failed to add the family {:?} of {font_file:?}", c.family),
+						)?;
+					}
+				}
 			}
 		} else {
-			// `read_dir` order is filesystem-dependent. Sort it, because the first file
-			// added to a font wins when several files provide the same codepoint.
-			let mut entries = fs::read_dir(path)?
-				.map(|entry| Ok(entry?.path()))
-				.collect::<Result<Vec<_>>>()?;
-			entries.sort_unstable();
-			for entry in entries {
+			for entry in sorted_entries(path)? {
 				scan(&entry, font_manager)?;
 			}
 		}
+	}
+	Ok(())
+}
+
+/// The entries of a directory, sorted.
+///
+/// `read_dir` order is filesystem-dependent. Sort it, because the first file
+/// added to a font wins when several files provide the same codepoint.
+fn sorted_entries(dir: &Path) -> Result<Vec<PathBuf>> {
+	let mut entries = fs::read_dir(dir)?
+		.map(|entry| Ok(entry?.path()))
+		.collect::<Result<Vec<_>>>()?;
+	entries.sort_unstable();
+	Ok(entries)
+}
+
+/// Reads the metadata of every font file directly in `dir`, sorted by path.
+fn read_faces(dir: &Path) -> Result<Vec<(PathBuf, FontMetadata)>> {
+	let mut faces = Vec::new();
+	for path in sorted_entries(dir)? {
+		let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+		if !path.is_file() || (extension != "ttf" && extension != "otf") {
+			continue;
+		}
+		let data = fs::read(&path).with_context(|| format!("Failed to read {path:?}"))?;
+		let face = Face::parse(&data, 0).with_context(|| format!("Failed to parse {path:?}"))?;
+		faces.push((path, FontMetadata::try_from(&face)?));
+	}
+	Ok(faces)
+}
+
+/// Adds one font for every face of `config.family` in `faces`. Its sources are the face
+/// itself, for an italic face the closest upright face of the family, and then the closest
+/// face (see [`closest_face`]) of each fallback family.
+///
+/// # Errors
+///
+/// Returns an error if a family has no faces, or if two faces of the family get the same name.
+fn add_family(
+	config: &FamilyFallbacks,
+	faces: &[(PathBuf, FontMetadata)],
+	font_manager: &mut FontManager,
+) -> Result<()> {
+	// The faces of a family, as paths and metadata.
+	let family_faces = |family: &str| -> Result<(Vec<&PathBuf>, Vec<&FontMetadata>)> {
+		let found = faces
+			.iter()
+			.filter(|(_, meta)| meta.exact_family == family)
+			.map(|(path, meta)| (path, meta))
+			.unzip::<_, _, Vec<_>, Vec<_>>();
+		if found.0.is_empty() {
+			let mut known = faces
+				.iter()
+				.map(|(_, meta)| meta.exact_family.as_str())
+				.collect::<Vec<_>>();
+			known.sort_unstable();
+			known.dedup();
+			bail!(
+				"no font of the family {family:?} found, only of: {}",
+				known.join(", ")
+			);
+		}
+		Ok(found)
+	};
+
+	let (paths, metas) = family_faces(&config.family)?;
+	let fallbacks = config
+		.fallbacks
+		.iter()
+		.map(|family| family_faces(family))
+		.collect::<Result<Vec<_>>>()?;
+
+	// The upright faces of the family, the first fallback of its italic faces.
+	let (upright_paths, upright_metas): (Vec<&PathBuf>, Vec<&FontMetadata>) = paths
+		.iter()
+		.zip(&metas)
+		.filter(|(_, meta)| meta.style == "normal")
+		.map(|(path, meta)| (*path, *meta))
+		.unzip();
+
+	let mut names = Vec::<String>::new();
+	for (path, meta) in paths.iter().zip(&metas) {
+		let name = meta.generate_name();
+		if names.contains(&name) {
+			bail!("two files of the family make the font {name:?}, the second is {path:?}");
+		}
+
+		let mut sources = vec![(*path).clone()];
+		if meta.style != "normal" {
+			if let Some(index) = closest_face(meta, &upright_metas) {
+				sources.push(upright_paths[index].clone());
+			}
+		}
+		for (fallback_paths, fallback_metas) in &fallbacks {
+			// `family_faces` never returns an empty list, so there is always a closest face.
+			if let Some(index) = closest_face(meta, fallback_metas) {
+				sources.push(fallback_paths[index].clone());
+			}
+		}
+		font_manager.add_font_with_name(&name, &sources)?;
+		names.push(name);
 	}
 	Ok(())
 }
@@ -316,6 +456,96 @@ mod tests {
 		// `name_to_id` lower-cases and underscore-joins the manifest name.
 		assert!(out.join("custom_merged_sans").is_dir());
 		assert!(out.join("custom_merged_sans/0-255.pbf").is_file());
+		Ok(())
+	}
+
+	/// A directory with Noto Sans, two of its script fonts, Fira Sans and the given fonts.json.
+	fn family_dir(fonts_json: &str) -> Result<tempfile::TempDir> {
+		let temp = tempfile::tempdir()?;
+		let testdata = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata");
+		for file in [
+			"Noto Sans/Noto Sans - Regular.ttf",
+			"Noto Sans/Noto Sans Arabic - Regular.ttf",
+			"Noto Sans/Noto Sans Tamil - Regular.ttf",
+			"Fira Sans - Regular.ttf",
+		] {
+			let name = Path::new(file).file_name().unwrap();
+			std::fs::copy(testdata.join(file), temp.path().join(name))?;
+		}
+		std::fs::write(temp.path().join("fonts.json"), fonts_json)?;
+		Ok(temp)
+	}
+
+	#[test]
+	fn test_scan_family_with_fallbacks() -> Result<()> {
+		let temp = family_dir(
+			r#"[{"family": "Noto Sans", "fallbacks": ["Noto Sans Tamil", "Noto Sans Arabic"]}]"#,
+		)?;
+		let mut manager = FontManager::new(false);
+		scan(temp.path(), &mut manager)?;
+
+		// Only the faces of the family become fonts, not the fallbacks or Fira Sans.
+		assert_eq!(
+			manager.fonts.keys().collect::<Vec<_>>(),
+			["noto_sans_regular"]
+		);
+		// The face comes first, then the fallbacks in the order of the config.
+		let names = manager.fonts["noto_sans_regular"]
+			.files
+			.iter()
+			.map(|f| f.metadata.name.as_str())
+			.collect::<Vec<_>>();
+		assert_eq!(names, ["Noto Sans", "Noto Sans Tamil", "Noto Sans Arabic"]);
+		Ok(())
+	}
+
+	#[test]
+	fn test_scan_family_and_font_entries() -> Result<()> {
+		let temp = family_dir(
+			r#"[
+				{"family": "Fira Sans"},
+				{"name": "Merged", "sources": ["Noto Sans - Regular.ttf", "Fira Sans - Regular.ttf"]}
+			]"#,
+		)?;
+		let mut manager = FontManager::new(false);
+		scan(temp.path(), &mut manager)?;
+		assert_eq!(
+			manager.fonts.keys().collect::<Vec<_>>(),
+			["fira_sans_regular", "merged"]
+		);
+		assert_eq!(manager.fonts["fira_sans_regular"].files.len(), 1);
+		Ok(())
+	}
+
+	#[test]
+	fn test_scan_family_errors() -> Result<()> {
+		let error = |fonts_json: &str| -> Result<String> {
+			let temp = family_dir(fonts_json)?;
+			let err = scan(temp.path(), &mut FontManager::new(false)).unwrap_err();
+			Ok(format!("{err:#}"))
+		};
+
+		// An unknown family names the families that are there.
+		let err = error(r#"[{"family": "Noto Sans", "fallbacks": ["Noto Sans Math"]}]"#)?;
+		assert!(
+			err.contains(r#"no font of the family "Noto Sans Math" found"#),
+			"{err}"
+		);
+		assert!(
+			err.contains("only of: Fira Sans, Noto Sans, Noto Sans Arabic, Noto Sans Tamil"),
+			"{err}"
+		);
+
+		// The family is named as in the font, with its script.
+		let err = error(r#"[{"family": "Noto Sans Arab"}]"#)?;
+		assert!(
+			err.contains(r#"no font of the family "Noto Sans Arab" found"#),
+			"{err}"
+		);
+
+		// A misspelled key is an error, not an empty list of fallbacks.
+		let err = error(r#"[{"family": "Noto Sans", "fallback": ["Noto Sans Arabic"]}]"#)?;
+		assert!(err.contains("Failed to parse"), "{err}");
 		Ok(())
 	}
 

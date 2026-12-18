@@ -70,7 +70,16 @@ Recursively scans fonts from one or more directories or files, converting them i
 versatiles_glyphs recurse ./font/ -o ./glyphs/
 ```
 
-If a directory contains a `fonts.json` (like [this example](https://github.com/versatiles-org/versatiles-fonts/blob/main/fonts/Noto%20Sans/fonts.json)), it uses the files from that JSON instead of a raw file scan.
+If a directory contains a `fonts.json` (like [this example](https://github.com/versatiles-org/versatiles-fonts/blob/main/fonts/Noto%20Sans/fonts.json)), it uses the files from that JSON instead of a raw file scan. An entry either lists the files of one font, or declares a family and the families that fill in the characters it lacks:
+
+```json
+[
+	{ "family": "Noto Sans", "fallbacks": ["Noto Sans Arabic", "Noto Sans JP"] },
+	{ "name": "Fira Sans Regular", "sources": ["Fira Sans - Regular.ttf", "Noto Sans Arabic - Regular.ttf"] }
+]
+```
+
+A family entry makes a font of every face of the family in the directory. Each font takes the face of every fallback family that fits it best, as CSS does: the same width, then the same style, then the nearest weight. An italic face falls back to the upright face of its own family first, and to an upright fallback face if a fallback family has no italic.
 
 Output follows the [VersaTiles frontend specification](https://docs.versatiles.org/compendium/specification_frontend.html#folder-assets-glyphs):
 

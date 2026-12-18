@@ -211,7 +211,20 @@ const SCRIPT_TOKENS: &[&str] = &[
 /// assert_eq!(weight, 300);
 /// assert_eq!(width, "semi-condensed");
 /// ```
+///
+/// Part of the library API; the bin target doesn't call it, hence the `#[allow(dead_code)]`.
+#[allow(dead_code)]
 pub fn parse_font_name(family: String, ps_name: String) -> (String, String, u16, String) {
+	parse(&family, &ps_name, true)
+}
+
+/// Like [`parse_font_name`], but keeps the script tokens if `strip_scripts` is false, so
+/// `"Noto Sans Arabic"` stays `"Noto Sans Arabic"`. Weight and width words are removed either way.
+pub(super) fn parse(
+	family: &str,
+	ps_name: &str,
+	strip_scripts: bool,
+) -> (String, String, u16, String) {
 	// Default values
 	let mut style = "normal".to_string();
 	let mut weight = 400u16;
@@ -221,7 +234,7 @@ pub fn parse_font_name(family: String, ps_name: String) -> (String, String, u16,
 	let suffix = if let Some(pos) = ps_name.rfind('-') {
 		&ps_name[pos + 1..]
 	} else {
-		&ps_name
+		ps_name
 	};
 	let lower_suffix = suffix.to_lowercase();
 
@@ -265,7 +278,7 @@ pub fn parse_font_name(family: String, ps_name: String) -> (String, String, u16,
 
 		// Skip script-subset tokens (Arabic, Adlam, Tamil, Old Italic, …).
 		// See `SCRIPT_TOKENS` at the top of this file.
-		if SCRIPT_TOKENS.contains(&t.as_str()) {
+		if strip_scripts && SCRIPT_TOKENS.contains(&t.as_str()) {
 			i += 1;
 			continue;
 		}
@@ -583,6 +596,39 @@ mod tests {
 			assert_eq!(style, parts[3]);
 			assert_eq!(weight.to_string(), parts[4]);
 			assert_eq!(width, parts[5]);
+		}
+	}
+
+	#[test]
+	fn test_parse_keeping_scripts() {
+		let cases = [
+			("Noto Sans", "NotoSans-Regular", "Noto Sans"),
+			(
+				"Noto Sans Arabic",
+				"NotoSansArabic-Bold",
+				"Noto Sans Arabic",
+			),
+			("Noto Sans Math", "NotoSansMath-Regular", "Noto Sans Math"),
+			(
+				"Noto Sans Old Italic",
+				"NotoSansOldItalic-Regular",
+				"Noto Sans Old Italic",
+			),
+			("Gothic A1", "GothicA1-Regular", "Gothic A1"),
+			// Weight and width words are still removed.
+			(
+				"Fira Sans Extra Condensed Light",
+				"FiraSansExtraCondensed-Light",
+				"Fira Sans",
+			),
+			(
+				"Open Sans SemiCondensed",
+				"OpenSansSemiCondensed-Bold",
+				"Open Sans",
+			),
+		];
+		for (family, ps_name, expected) in cases {
+			assert_eq!(parse(family, ps_name, false).0, expected, "{family:?}");
 		}
 	}
 }
