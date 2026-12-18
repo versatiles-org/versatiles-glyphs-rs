@@ -278,7 +278,8 @@ jobs:
 
       - name: Publish
         run: |
-          set -- npm/*.tgz
+          # The ./ matters: npm reads "npm/name.tgz" as the GitHub repository npm/name.tgz.
+          set -- ./npm/*.tgz
           [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "::error::expected one tarball, found: $*"; exit 1; }
           tarball="$1"
           spec=$(tar -xzOf "$tarball" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); `${p.name}@${p.version}`')
