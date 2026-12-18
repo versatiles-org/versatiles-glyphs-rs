@@ -60,7 +60,7 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Run fmt
-        run: cargo fmt -- --check
+        run: cargo fmt --all -- --check
 
       - name: Run check
         run: cargo check --all-features --all-targets
@@ -94,6 +94,56 @@ jobs:
         uses: codecov/codecov-action@v7
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # The WebAssembly package in versatiles_glyphs_wasm/. Its Node test renders the test fonts
+  # through the package and compares every range with the files the CLI writes.
+  wasm:
+    name: "WebAssembly"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - name: Init Cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-wasm-${{ hashFiles('**/Cargo.lock') }}
+
+      # wasm-bindgen-cli must match the wasm-bindgen crate exactly, so its version is read
+      # from the crate's Cargo.toml. With a cached ~/.cargo/bin, `cargo install` is a no-op.
+      - name: Install wasm-bindgen-cli
+        run: |
+          version="$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' versatiles_glyphs_wasm/Cargo.toml)"
+          [ -n "$version" ] || { echo "::error::no exact wasm-bindgen version in versatiles_glyphs_wasm/Cargo.toml"; exit 1; }
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      - name: Run clippy
+        run: cargo clippy -p versatiles_glyphs_wasm --target wasm32-unknown-unknown -- -W missing_docs -D warnings
+
+      - name: Build package
+        working-directory: versatiles_glyphs_wasm
+        run: npm run build
+
+      - name: Show package size
+        run: ls -l versatiles_glyphs_wasm/pkg/
+
+      - name: Run test
+        working-directory: versatiles_glyphs_wasm
+        run: |
+          node --version
+          npm test
 
   msrv:
     name: "MSRV"
