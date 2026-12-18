@@ -309,10 +309,12 @@ mod tests {
 		assert_eq!(
 			keys,
 			[
+				"cubic_test_regular",
 				"fira_sans_regular",
 				"forms_test_regular",
 				"noto_sans_regular",
-				"noto_sans_regular_italic"
+				"noto_sans_regular_italic",
+				"quadratic_test_regular"
 			]
 		);
 

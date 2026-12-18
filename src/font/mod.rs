@@ -23,6 +23,8 @@ mod manager;
 mod metadata;
 mod parse_font_name;
 #[cfg(test)]
+mod rendering_tests;
+#[cfg(test)]
 mod test_font;
 mod wrapper;
 
