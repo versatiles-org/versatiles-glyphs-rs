@@ -3,6 +3,27 @@
 All notable changes to this project are documented in this file.
 It is generated from the commit history by [git-cliff](https://git-cliff.org).
 
+## v0.12.0 - 2026-12-18
+
+### 🚀 Features
+- Add the WebAssembly package @versatiles/glyphs (#29)
+- List the fonts to render, and print their source files with --dry-run
+- *(recurse)* Declare a family and its fallback families in fonts.json (#30)
+
+### 🧪 Testing
+- *(recurse)* Check that italic faces fall back to the upright face of their family (#30)
+
+### ⚙️ Build & CI
+- Publish @versatiles/glyphs to npm with every release (#29)
+- Build the WebAssembly package and compare its output with the CLI (#29)
+- Make indicatif a dependency of the cli feature only (#29)
+
+### 🧹 Chores
+- Update dependencies for autocfg, console, getrandom, memchr, r-efi, and tar
+- Update serde and serde_json
+
+**Full Changelog**: https://github.com/versatiles-org/versatiles-glyphs-rs/compare/v0.11.0...v0.12.0
+
 ## v0.11.0 - 2026-12-05
 
 ### 🚀 Features
