@@ -1,5 +1,6 @@
 use super::super::geometry::{Point, Segment};
 use rstar::{RTree, RTreeObject, AABB};
+use std::ops::ControlFlow;
 
 /// A wrapper for a [`Segment`], allowing it to be inserted into an [`rstar::RTree`].
 ///
@@ -49,19 +50,21 @@ pub fn min_distance_to_line_segment(
 		[p.x + max_radius, p.y + max_radius],
 	);
 
-	// Collect candidate segments in that bounding box.
-	let candidates = rtree.locate_in_envelope_intersecting(query_env);
-
-	// Determine the squared distance from `p` to each candidate,
+	// Determine the squared distance from `p` to each segment in that bounding box,
 	// keeping track of the minimum.
+	//
+	// This visits the segments with a callback instead of an iterator: the iterator keeps
+	// its stack of tree nodes in a `SmallVec`, which got about 15% slower for the whole
+	// rendering when `skrifa` turned on smallvec's `union` feature (#23). The minimum does
+	// not depend on the order of the segments, so the result is the same.
 	let mut best_sq = f64::INFINITY;
-	for candidate in candidates {
-		let seg = &candidate.segment;
-		let dist_sq = seg.squared_distance_to_point(p);
+	let _ = rtree.locate_in_envelope_intersecting_int(query_env, |candidate| {
+		let dist_sq = candidate.segment.squared_distance_to_point(p);
 		if dist_sq < best_sq {
 			best_sq = dist_sq;
 		}
-	}
+		ControlFlow::<()>::Continue(())
+	});
 
 	// Return the actual distance (not squared).
 	best_sq.sqrt()
