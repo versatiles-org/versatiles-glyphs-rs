@@ -155,6 +155,61 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  # The npm package @versatiles/glyphs (versatiles_glyphs_wasm/), with the version of the crate.
+  # Like the other build jobs, it compiles code, so it gets no permission to publish. It hands
+  # the packed tarball to `publish-npm`.
+  build-npm:
+    name: build npm package
+    needs: check-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Add Target
+        run: rustup target add wasm32-unknown-unknown
+
+      # Must match the wasm-bindgen crate exactly, so the version comes from its Cargo.toml.
+      - name: Install wasm-bindgen-cli
+        run: |
+          version="$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' versatiles_glyphs_wasm/Cargo.toml)"
+          [ -n "$version" ] || { echo "::error::no exact wasm-bindgen version in versatiles_glyphs_wasm/Cargo.toml"; exit 1; }
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      - name: Build
+        working-directory: versatiles_glyphs_wasm
+        run: npm run build
+
+      # Compares every range with the CLI, as in CI, but for exactly what gets published.
+      - name: Test
+        working-directory: versatiles_glyphs_wasm
+        run: npm test
+
+      # package.json holds the placeholder 0.0.0; the package gets the version of the crate.
+      - name: Pack
+        working-directory: versatiles_glyphs_wasm
+        run: |
+          version="$(../scripts/get_version.sh)"
+          case "$version" in
+            ""|0.0.0) echo "::error::unexpected version '$version'"; exit 1 ;;
+          esac
+          npm pkg set version="$version"
+          npm pack --ignore-scripts --pack-destination ..
+          ls -l ../*.tgz
+
+      - name: Hand over the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-package
+          path: "*.tgz"
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
   upload:
     name: Upload to the release
     needs:
@@ -187,9 +242,73 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "v$(scripts/get_version.sh)" release/* --clobber
 
+  # Publishes the tarball from `build-npm`, after the binaries are on the release, so a failed
+  # build leaves npm untouched. It compiles and checks out nothing: it only runs npm, with the
+  # OIDC identity that npm trusted publishing accepts instead of a stored token. Safe to re-run,
+  # because a version that is already on npm is skipped.
+  publish-npm:
+    name: Publish to npm
+    needs:
+      - build-npm
+      - upload
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22"
+
+      # Trusted publishing needs npm >= 11.5.1, newer than the runner's. As in versatiles-rs,
+      # it comes through corepack, because the bundled npm can't install another npm. Pinned,
+      # because it runs in the job that holds the OIDC identity: bump it deliberately.
+      - name: Install npm
+        run: |
+          corepack enable npm
+          corepack prepare npm@12.0.2 --activate
+          npm --version
+
+      - name: Collect the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-package
+          path: npm
+
+      - name: Publish
+        run: |
+          set -- npm/*.tgz
+          [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "::error::expected one tarball, found: $*"; exit 1; }
+          tarball="$1"
+          spec=$(tar -xzOf "$tarball" package/package.json | node -p 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); `${p.name}@${p.version}`')
+
+          if npm view "$spec" version >/dev/null 2>&1; then
+            echo "$spec is already on npm, skipping."
+            exit 0
+          fi
+
+          # npm can fail after the package has landed, e.g. when the transparency log
+          # reports a duplicate entry, so check the registry before calling it a failure.
+          for attempt in 1 2; do
+            if npm publish "$tarball" --access public --provenance --ignore-scripts; then
+              echo "Published $spec."
+              exit 0
+            fi
+            sleep 15
+            if npm view "$spec" version >/dev/null 2>&1; then
+              echo "$spec is on npm despite the error."
+              exit 0
+            fi
+          done
+          echo "::error::$spec failed to publish"
+          exit 1
+
   finish-release:
     name: Finish release # The end is but the start of a new journey.
-    needs: upload
+    needs:
+      - upload
+      - publish-npm
     runs-on: ubuntu-latest
     permissions:
       contents: write # publishes the draft release

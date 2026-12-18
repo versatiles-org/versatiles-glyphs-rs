@@ -4,14 +4,21 @@ Renders SDF glyphs for MapLibre from font files, in the browser and in Node. It 
 [versatiles_glyphs](../README.md) renderer compiled to WebAssembly, and produces the same bytes as
 the CLI.
 
-Not published yet, see [#29](https://github.com/versatiles-org/versatiles-glyphs-rs/issues/29).
+```bash
+npm install @versatiles/glyphs
+```
 
 ## Usage
 
 ```js
 import init, { Font } from '@versatiles/glyphs';
 
-await init(); // in Node: await init({ module_or_path: wasmBytes })
+// In the browser, init() fetches the module next to the script.
+await init();
+
+// In Node, pass the module's bytes, which the package exports as "@versatiles/glyphs/wasm":
+//   const path = fileURLToPath(import.meta.resolve('@versatiles/glyphs/wasm'));
+//   await init({ module_or_path: readFileSync(path) });
 
 // Earlier files win, like the `merge` command of the CLI.
 const font = Font.load([regularBytes, arabicBytes, cjkBytes]);
@@ -47,3 +54,9 @@ npm test        # compares every range with the CLI, run with `cargo run`
 The crate is a workspace member, but not a default member, so `cargo build` and `cargo test` in the
 repository root don't build it. It is built with the `wasm` profile: like `release`, but unstripped,
 because wasm-bindgen needs a section that stripping removes.
+
+## Releasing
+
+The package is published with every release of versatiles_glyphs, with the same version, by
+[release.yml](../.github/workflows/release.yml). The versions in `package.json` and `Cargo.toml` are
+placeholders. npm trusts that workflow through trusted publishing, so no npm token is stored.

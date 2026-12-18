@@ -1,6 +1,8 @@
 [package]
 name = "versatiles_glyphs_wasm"
-version = "0.11.0"
+# A placeholder: the npm package gets the version of versatiles_glyphs when it is released,
+# in .github/workflows/release.yml.
+version = "0.0.0"
 edition = "2021"
 rust-version = "1.90"
 description = "WebAssembly bindings of versatiles_glyphs, to render SDF glyphs in the browser and in Node."
