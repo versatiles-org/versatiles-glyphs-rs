@@ -2,14 +2,18 @@
 //!
 //! This module defines [`FontMetadata`] and provides functionality for
 //! gathering name, family, style, weight, width, and codepoint coverage
-//! information from a [`ttf_parser::Face`].
+//! information from a [`FontRef`].
 
-use anyhow::Result;
-use std::{
-	collections::{HashMap, HashSet},
-	fmt::Debug,
+use anyhow::{Context, Result};
+use skrifa::{
+	raw::{
+		tables::cmap::{CmapSubtable, PlatformId},
+		TableProvider,
+	},
+	string::StringId,
+	FontRef, GlyphId, MetadataProvider,
 };
-use ttf_parser::{name_id, Face};
+use std::{collections::HashSet, fmt::Debug};
 
 use super::parse_font_name::parse;
 
@@ -89,38 +93,42 @@ impl Debug for FontMetadata {
 	}
 }
 
-impl TryFrom<&Face<'_>> for FontMetadata {
+impl TryFrom<&FontRef<'_>> for FontMetadata {
 	type Error = anyhow::Error;
 
-	/// Attempts to build a [`FontMetadata`] from a [`ttf_parser::Face`],
+	/// Attempts to build a [`FontMetadata`] from a [`FontRef`],
 	/// extracting properties like family name, style, weight, width, and codepoints.
-	fn try_from(face: &Face) -> Result<Self> {
-		let map = HashMap::<u16, String>::from_iter(
-			face
-				.names()
-				.into_iter()
-				.map(|n| (n.name_id, n.to_string().unwrap_or_default())),
-		);
+	fn try_from(font: &FontRef) -> Result<Self> {
+		// The English name if there is one, as most fonts have only English names.
+		let get = |id: StringId| {
+			font
+				.localized_strings(id)
+				.english_or_first()
+				.map(|name| name.to_string())
+				.unwrap_or_default()
+		};
 
-		let get = |id: u16| map.get(&id).unwrap_or(&String::from("")).to_owned();
-
-		let name = get(name_id::FAMILY);
-		let ps_name = get(name_id::POST_SCRIPT_NAME);
+		let name = get(StringId::FAMILY_NAME);
+		let ps_name = get(StringId::POSTSCRIPT_NAME);
 		let (family, style, weight, width) = parse(&name, &ps_name, true);
 		let (exact_family, ..) = parse(&name, &ps_name, false);
 
+		// Every code point that any Unicode subtable maps. Fonts usually have a BMP subtable
+		// and a full one that repeats it, but a code point in only one of them still counts.
+		let cmap = font.cmap().context("Font has no cmap table")?;
 		let mut codepoints = HashSet::<u32>::new();
-		let table = face
-			.tables()
-			.cmap
-			.ok_or_else(|| anyhow::anyhow!("Font has no cmap table"))?;
-		for subtable in table.subtables.into_iter() {
-			if subtable.is_unicode() {
-				subtable.codepoints(|cp| {
-					if subtable.glyph_index(cp).is_some() {
-						codepoints.insert(cp);
-					}
-				});
+		for record in cmap.encoding_records() {
+			let Ok(subtable) = record.subtable(cmap.offset_data()) else {
+				continue;
+			};
+			if is_unicode(record.platform_id(), record.encoding_id(), &subtable) {
+				// A code point mapped to glyph 0 (.notdef) has no glyph of its own.
+				codepoints.extend(
+					subtable
+						.iter()
+						.filter(|(_, glyph)| *glyph != GlyphId::NOTDEF)
+						.map(|(codepoint, _)| codepoint),
+				);
 			}
 		}
 		let mut codepoints = codepoints.into_iter().collect::<Vec<u32>>();
@@ -138,6 +146,23 @@ impl TryFrom<&Face<'_>> for FontMetadata {
 	}
 }
 
+/// Whether a cmap subtable maps Unicode code points: any subtable of the Unicode platform,
+/// and on Windows the BMP encoding (1) or the full repertoire (10) in format 12 or 13.
+fn is_unicode(platform: PlatformId, encoding: u16, subtable: &CmapSubtable) -> bool {
+	match platform {
+		PlatformId::Unicode => true,
+		PlatformId::Windows => {
+			encoding == 1
+				|| (encoding == 10
+					&& matches!(
+						subtable,
+						CmapSubtable::Format12(_) | CmapSubtable::Format13(_)
+					))
+		}
+		_ => false,
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -145,7 +170,7 @@ mod tests {
 	#[test]
 	fn test_load_fira() {
 		const FIRA: &[u8] = include_bytes!("../../testdata/Fira Sans - Regular.ttf");
-		let face = Face::parse(FIRA, 0).unwrap();
+		let face = FontRef::new(FIRA).unwrap();
 		let metadata = FontMetadata::try_from(&face).unwrap();
 		assert_eq!(metadata.family, "Fira Sans");
 		assert_eq!(metadata.generate_name(), "Fira Sans Regular");
@@ -155,7 +180,7 @@ mod tests {
 	#[test]
 	fn test_load_noto() {
 		const NOTO: &[u8] = include_bytes!("../../testdata/Noto Sans/Noto Sans - Regular.ttf");
-		let face = Face::parse(NOTO, 0).unwrap();
+		let face = FontRef::new(NOTO).unwrap();
 		let metadata = FontMetadata::try_from(&face).unwrap();
 		assert_eq!(metadata.family, "Noto Sans");
 		assert_eq!(metadata.generate_name(), "Noto Sans Regular");

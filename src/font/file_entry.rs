@@ -7,6 +7,7 @@ use crate::{
 	render::{RenderedGlyph, Renderer},
 };
 use anyhow::{Context, Result};
+use skrifa::{FontRef, Tag};
 use std::{
 	collections::BTreeMap,
 	hash::{DefaultHasher, Hash, Hasher},
@@ -67,8 +68,9 @@ impl FontFileEntry {
 		//      the borrow of `self`. No `Face` borrowing the buffer can outlive the struct.
 		let bytes: &'static [u8] = unsafe { slice::from_raw_parts(data.as_ptr(), data.len()) };
 		let face = Face::parse(bytes, 0).context("Could not parse font data")?;
-		let mut metadata = FontMetadata::try_from(&face)?;
-		if is_variable(&face) {
+		let font = FontRef::from_index(bytes, 0).context("Could not parse font data")?;
+		let mut metadata = FontMetadata::try_from(&font)?;
+		if is_variable(&font) {
 			eprintln!(
 				"warning: {:?} is a variable font, so only its default instance is rendered, as weight {}. To render other weights, make static instances first, e.g. with `fonttools varLib.instancer`.",
 				metadata.generate_name(),
@@ -146,12 +148,9 @@ impl FontFileEntry {
 	}
 }
 
-/// Whether `face` is a variable font, i.e. has an `fvar` table.
-fn is_variable(face: &Face) -> bool {
-	face
-		.raw_face()
-		.table(ttf_parser::Tag::from_bytes(b"fvar"))
-		.is_some()
+/// Whether `font` is a variable font, i.e. has an `fvar` table.
+fn is_variable(font: &FontRef) -> bool {
+	font.table_data(Tag::new(b"fvar")).is_some()
 }
 
 #[cfg(test)]
@@ -284,11 +283,11 @@ mod tests {
 
 	#[test]
 	fn test_is_variable() {
-		let fira = FontFileEntry::new(FIRA.to_vec()).unwrap();
-		assert!(!is_variable(fira.face()));
+		assert!(!is_variable(&FontRef::new(FIRA).unwrap()));
 
-		let variable = FontFileEntry::new(with_table(FIRA, b"fvar", &[0; 16])).unwrap();
-		assert!(is_variable(variable.face()));
+		let data = with_table(FIRA, b"fvar", &[0; 16]);
+		assert!(is_variable(&FontRef::new(&data).unwrap()));
+		let variable = FontFileEntry::new(data).unwrap();
 		// Everything else is unchanged.
 		assert_eq!(variable.metadata.generate_name(), "Fira Sans Regular");
 		assert_eq!(variable.face().number_of_glyphs(), 2677);

@@ -2,12 +2,12 @@ use super::{font_list, render_args::RenderArgs};
 use crate::font::{closest_face, FontManager, FontMetadata};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
+use skrifa::FontRef;
 use std::{
 	fs,
 	io::Write,
 	path::{self, Path, PathBuf},
 };
-use ttf_parser::Face;
 
 /// Scans directories for .ttf and .otf files and converts each font into a glyph set.
 ///
@@ -202,8 +202,9 @@ fn read_faces(dir: &Path) -> Result<Vec<(PathBuf, FontMetadata)>> {
 			continue;
 		}
 		let data = fs::read(&path).with_context(|| format!("Failed to read {path:?}"))?;
-		let face = Face::parse(&data, 0).with_context(|| format!("Failed to parse {path:?}"))?;
-		faces.push((path, FontMetadata::try_from(&face)?));
+		let font =
+			FontRef::from_index(&data, 0).with_context(|| format!("Failed to parse {path:?}"))?;
+		faces.push((path, FontMetadata::try_from(&font)?));
 	}
 	Ok(faces)
 }
