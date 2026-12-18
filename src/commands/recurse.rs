@@ -293,8 +293,15 @@ mod tests {
 			[
 				"fira_sans_regular",
 				"forms_test_regular",
-				"noto_sans_regular"
+				"noto_sans_regular",
+				"noto_sans_regular_italic"
 			]
+		);
+
+		// Without a fonts.json, the italic face gets no upright or script fallbacks.
+		assert_eq!(
+			get_names(font_manager.fonts.get("noto_sans_regular_italic").unwrap()),
+			["Noto Sans"]
 		);
 
 		assert_eq!(
@@ -459,11 +466,13 @@ mod tests {
 		Ok(())
 	}
 
-	/// A directory with Noto Sans, two of its script fonts, Fira Sans and the given fonts.json.
+	/// A directory with Noto Sans (upright and italic), two of its script fonts, Fira Sans
+	/// and the given fonts.json.
 	fn family_dir(fonts_json: &str) -> Result<tempfile::TempDir> {
 		let temp = tempfile::tempdir()?;
 		let testdata = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata");
 		for file in [
+			"Noto Sans/Noto Sans - Italic.ttf",
 			"Noto Sans/Noto Sans - Regular.ttf",
 			"Noto Sans/Noto Sans Arabic - Regular.ttf",
 			"Noto Sans/Noto Sans Tamil - Regular.ttf",
@@ -487,15 +496,60 @@ mod tests {
 		// Only the faces of the family become fonts, not the fallbacks or Fira Sans.
 		assert_eq!(
 			manager.fonts.keys().collect::<Vec<_>>(),
-			["noto_sans_regular"]
+			["noto_sans_regular", "noto_sans_regular_italic"]
 		);
+
+		// The sources of a font, as "{exact family} {style}".
+		let sources = |id: &str| {
+			manager.fonts[id]
+				.files
+				.iter()
+				.map(|f| format!("{} {}", f.metadata.exact_family, f.metadata.style))
+				.collect::<Vec<_>>()
+		};
 		// The face comes first, then the fallbacks in the order of the config.
-		let names = manager.fonts["noto_sans_regular"]
-			.files
+		assert_eq!(
+			sources("noto_sans_regular"),
+			[
+				"Noto Sans normal",
+				"Noto Sans Tamil normal",
+				"Noto Sans Arabic normal"
+			]
+		);
+		// The italic face falls back to the upright face of its family first, and to the
+		// upright faces of the fallback families, which have no italic.
+		assert_eq!(
+			sources("noto_sans_regular_italic"),
+			[
+				"Noto Sans italic",
+				"Noto Sans normal",
+				"Noto Sans Tamil normal",
+				"Noto Sans Arabic normal"
+			]
+		);
+		Ok(())
+	}
+
+	#[test]
+	fn test_scan_family_italic_renders_upright_fallback() -> Result<()> {
+		let temp = family_dir(r#"[{"family": "Noto Sans"}]"#)?;
+		let mut manager = FontManager::new(false);
+		scan(temp.path(), &mut manager)?;
+
+		// A codepoint the italic file lacks comes from the upright file, not from nowhere.
+		let italic = &manager.fonts["noto_sans_regular_italic"];
+		let (italic_file, upright_file) = (&italic.files[0], &italic.files[1]);
+		let missing = upright_file
+			.metadata
+			.codepoints
 			.iter()
-			.map(|f| f.metadata.name.as_str())
-			.collect::<Vec<_>>();
-		assert_eq!(names, ["Noto Sans", "Noto Sans Tamil", "Noto Sans Arabic"]);
+			.find(|cp| !italic_file.metadata.codepoints.contains(cp))
+			.copied()
+			.expect("the upright file has a codepoint the italic file lacks");
+		assert!(
+			italic.get_codepoints().contains(&missing),
+			"U+{missing:04X}"
+		);
 		Ok(())
 	}
 
