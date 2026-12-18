@@ -1,11 +1,14 @@
 //! What the renderer reads from a font: [`GlyphSource`].
 
+use super::cmap::{map_codepoint, unicode_subtables};
 use anyhow::{ensure, Context, Result};
 use skrifa::{
-	charmap::Charmap,
 	outline::{pen::PathStyle, DrawSettings, OutlinePen},
 	prelude::{LocationRef, Size},
-	raw::{tables::hmtx::Hmtx, TableProvider},
+	raw::{
+		tables::{cmap::CmapSubtable, hmtx::Hmtx},
+		TableProvider,
+	},
 	FontRef, GlyphId, MetadataProvider, OutlineGlyphCollection,
 };
 
@@ -14,7 +17,7 @@ use skrifa::{
 /// glyph from them.
 #[derive(Clone)]
 pub struct GlyphSource<'a> {
-	charmap: Charmap<'a>,
+	cmap: Vec<CmapSubtable<'a>>,
 	outlines: OutlineGlyphCollection<'a>,
 	hmtx: Option<Hmtx<'a>>,
 	units_per_em: u16,
@@ -36,16 +39,19 @@ impl<'a> GlyphSource<'a> {
 			"Font has an invalid em size of {units_per_em} units"
 		);
 		Ok(Self {
-			charmap: font.charmap(),
+			cmap: unicode_subtables(font),
 			outlines: font.outline_glyphs(),
 			hmtx: font.hmtx().ok(),
 			units_per_em,
 		})
 	}
 
-	/// The glyph that the font maps `codepoint` to, if it is a character and mapped.
+	/// The glyph that the font maps `codepoint` to, if it is a character and mapped to a
+	/// glyph other than `.notdef`. Exactly the code points in the font's
+	/// [`FontMetadata::codepoints`](super::FontMetadata::codepoints) have one.
 	pub fn glyph_id(&self, codepoint: u32) -> Option<GlyphId> {
-		char::from_u32(codepoint).and_then(|c| self.charmap.map(c))
+		char::from_u32(codepoint)?;
+		map_codepoint(&self.cmap, codepoint)
 	}
 
 	/// The horizontal advance of `glyph` in font units, or 0 if the font has none for it.

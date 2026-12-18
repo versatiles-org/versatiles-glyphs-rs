@@ -264,35 +264,10 @@ mod tests {
 		assert!(entry.render_glyph(&renderer, 'W' as u32).is_some());
 	}
 
-	/// `font` with an extra table `tag` holding `data`, inserted into the table directory.
-	fn with_table(font: &[u8], tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
-		let num_tables = u16::from_be_bytes([font[4], font[5]]) as usize;
-		let records = |i: usize| &font[12 + 16 * i..28 + 16 * i];
-		let offset = |r: &[u8]| u32::from_be_bytes([r[8], r[9], r[10], r[11]]);
-		let mut out = font[..12].to_vec();
-		out[4..6].copy_from_slice(&(num_tables as u16 + 1).to_be_bytes());
-		// Every table moves back by the new 16-byte record; the new table goes at the end.
-		let mut new_records = (0..num_tables)
-			.map(|i| {
-				let mut r = records(i).to_vec();
-				r[8..12].copy_from_slice(&(offset(records(i)) + 16).to_be_bytes());
-				r
-			})
-			.collect::<Vec<_>>();
-		let mut record = tag.to_vec();
-		record.extend([0; 4]);
-		record.extend((font.len() as u32 + 16).to_be_bytes());
-		record.extend((data.len() as u32).to_be_bytes());
-		new_records.push(record);
-		new_records.sort(); // Records are sorted by tag.
-		out.extend(new_records.concat());
-		out.extend(&font[12 + 16 * num_tables..]);
-		out.extend(data);
-		out
-	}
-
 	#[test]
 	fn test_is_variable() {
+		use crate::font::test_font::with_table;
+
 		assert!(!is_variable(&FontRef::new(FIRA).unwrap()));
 
 		let data = with_table(FIRA, b"fvar", &[0; 16]);

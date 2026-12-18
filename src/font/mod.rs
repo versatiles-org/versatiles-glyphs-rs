@@ -13,6 +13,7 @@
 //! - A [`FontWrapper`] to combine multiple files into one logical font (e.g., different languages).  
 
 mod arabic_forms;
+mod cmap;
 mod face_matching;
 mod file_entry;
 mod glyph_block;
@@ -21,6 +22,8 @@ mod index_files;
 mod manager;
 mod metadata;
 mod parse_font_name;
+#[cfg(test)]
+mod test_font;
 mod wrapper;
 
 #[allow(unused_imports)]
