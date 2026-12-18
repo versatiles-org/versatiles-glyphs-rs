@@ -33,9 +33,7 @@ impl FontWrapper {
 	/// Returns an error if reading or parsing any of the font files fails.
 	pub fn add_paths(&mut self, sources: &[PathBuf]) -> Result<()> {
 		for path in sources {
-			let data =
-				std::fs::read(path).with_context(|| format!("reading font file \"{path:?}\""))?;
-			self.files.push(FontFileEntry::new(data)?);
+			self.files.push(FontFileEntry::from_path(path)?);
 		}
 		Ok(())
 	}
@@ -240,8 +238,11 @@ mod tests {
 		std::fs::write(&bad, b"not a font").unwrap();
 
 		let mut wrapper = FontWrapper::default();
-		let err = wrapper.add_paths(&[bad]).unwrap_err();
-		assert!(err.to_string().contains("Could not parse font data"));
+		let err = format!("{:#}", wrapper.add_paths(&[bad]).unwrap_err());
+		// The error names the file and the cause.
+		assert!(err.contains("parsing font file"), "{err}");
+		assert!(err.contains("garbage.ttf"), "{err}");
+		assert!(err.contains("Could not parse font data"), "{err}");
 	}
 
 	#[test]

@@ -9,7 +9,7 @@ use std::{io::Write, path};
 /// Output and rendering arguments shared by the `merge` and `recurse` subcommands.
 #[derive(clap::Args, Debug)]
 pub struct RenderArgs {
-	/// Output directory for glyphs. Required unless `--tar` is given.
+	/// Output directory for glyphs. Required unless `--tar` or `--dry-run` is given.
 	///
 	/// A missing directory is created. If it exists and is not empty, the command stops,
 	/// unless `--force` is given.
@@ -17,7 +17,7 @@ pub struct RenderArgs {
 		long,
 		short = 'o',
 		conflicts_with = "tar",
-		required_unless_present = "tar"
+		required_unless_present_any = ["tar", "dry_run"]
 	)]
 	pub output_directory: Option<String>,
 
@@ -39,6 +39,13 @@ pub struct RenderArgs {
 	#[arg(long, default_value_t = 1, value_parser = parse_sdf_step)]
 	pub sdf_step: u8,
 
+	/// Print the fonts that would be rendered, with their source files, and stop.
+	///
+	/// Nothing is rendered or written, and no output directory is needed. Each source file
+	/// is listed with its family, weight, width and style, in order of precedence.
+	#[arg(long)]
+	pub dry_run: bool,
+
 	/// Hidden argument to allow specifying the dummy renderer.
 	#[arg(long, hide = true)]
 	pub dummy: bool,
@@ -55,6 +62,7 @@ impl Default for RenderArgs {
 			tar: false,
 			force: false,
 			sdf_step: 1,
+			dry_run: false,
 			dummy: false,
 			single_thread: false,
 		}
@@ -198,6 +206,15 @@ mod tests {
 		assert_eq!(cli.render.output_directory.as_deref(), Some("dir"));
 		assert!(cli.render.dummy);
 		assert!(!cli.render.parallel());
+	}
+
+	#[test]
+	fn test_dry_run_needs_no_output() {
+		let cli = Cli::try_parse_from(["test", "--dry-run"]).unwrap();
+		assert!(cli.render.dry_run);
+		assert!(cli.render.output_directory.is_none() && !cli.render.tar);
+		// An output can still be given, e.g. when `--dry-run` is added to a real command.
+		assert!(Cli::try_parse_from(["test", "--dry-run", "-o", "dir", "--force"]).is_ok());
 	}
 
 	#[test]

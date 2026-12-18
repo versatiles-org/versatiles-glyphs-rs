@@ -1,4 +1,4 @@
-use super::render_args::RenderArgs;
+use super::{font_list, render_args::RenderArgs};
 use crate::font::{closest_face, FontManager, FontMetadata};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -95,15 +95,32 @@ struct FamilyFallbacks {
 /// Scans specified directories, reading `fonts.json` if present, and
 /// merges fonts into a [`FontManager`]. The glyph data is written
 /// either to a directory or stdout tar.
+///
+/// With `--dry-run`, it prints the fonts and their source files to `stdout` instead and
+/// stops. Otherwise it prints one line per font to stderr before rendering.
 pub fn run(args: &Subcommand, stdout: &mut (impl Write + Send + Sync + 'static)) -> Result<()> {
 	let mut font_manager = FontManager::new(args.render.parallel());
 	font_manager.link_duplicates = args.link_duplicates;
 
+	let mut roots = Vec::new();
 	for dir in &args.input_directories {
 		let canonical = path::absolute(dir)?.canonicalize()?;
 		eprintln!("Scanning directory: {canonical:?}");
 		scan(&canonical, &mut font_manager)?;
+		roots.push(canonical);
 	}
+
+	let fonts = || {
+		font_manager
+			.fonts
+			.iter()
+			.map(|(id, font)| (id.as_str(), font))
+	};
+	if args.render.dry_run {
+		write!(stdout, "{}", font_list::details(fonts(), &roots))?;
+		return Ok(());
+	}
+	eprint!("{}", font_list::summary(fonts()));
 
 	let mut writer = args.render.get_writer(stdout)?;
 	font_manager.render_glyphs(&mut writer, &args.render.get_renderer()?)?;
@@ -483,6 +500,53 @@ mod tests {
 		}
 		std::fs::write(temp.path().join("fonts.json"), fonts_json)?;
 		Ok(temp)
+	}
+
+	#[test]
+	fn test_run_dry_run() -> Result<()> {
+		let temp = family_dir(r#"[{"family": "Noto Sans", "fallbacks": ["Noto Sans Arabic"]}]"#)?;
+
+		// An existing output directory, which `--force` would replace in a real run.
+		let out = tempfile::tempdir()?;
+		std::fs::write(out.path().join("notes.txt"), "keep")?;
+
+		let args = Subcommand {
+			input_directories: vec![temp.path().to_path_buf()],
+			render: RenderArgs {
+				output_directory: Some(out.path().to_str().unwrap().to_string()),
+				force: true,
+				dry_run: true,
+				dummy: true,
+				..Default::default()
+			},
+			no_families: false,
+			no_index: false,
+			link_duplicates: false,
+		};
+		let mut stdout = Vec::<u8>::new();
+		run(&args, &mut stdout)?;
+
+		let text = String::from_utf8(stdout)?;
+		let lines = text.lines().map(str::trim_end).collect::<Vec<_>>();
+		assert_eq!(
+			lines,
+			[
+				"FONT / FILE                       FAMILY            WEIGHT  WIDTH   STYLE",
+				"noto_sans_regular",
+				"  Noto Sans - Regular.ttf         Noto Sans         400     normal  normal",
+				"  Noto Sans Arabic - Regular.ttf  Noto Sans Arabic  400     normal  normal",
+				"noto_sans_regular_italic",
+				"  Noto Sans - Italic.ttf          Noto Sans         400     normal  italic",
+				"  Noto Sans - Regular.ttf         Noto Sans         400     normal  normal",
+				"  Noto Sans Arabic - Regular.ttf  Noto Sans Arabic  400     normal  normal",
+			]
+		);
+
+		// Nothing was written or deleted.
+		let entries = std::fs::read_dir(out.path())?.count();
+		assert_eq!(entries, 1);
+		assert!(out.path().join("notes.txt").is_file());
+		Ok(())
 	}
 
 	#[test]

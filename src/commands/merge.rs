@@ -1,4 +1,4 @@
-use super::render_args::RenderArgs;
+use super::{font_list, render_args::RenderArgs};
 use crate::font::{FontManager, FontWrapper};
 use anyhow::Result;
 use std::{
@@ -43,6 +43,18 @@ pub fn run(args: &Subcommand, stdout: &mut (impl Write + Send + Sync + 'static))
 		.map(|p| Ok(path::absolute(p)?.canonicalize()?))
 		.collect::<Result<Vec<_>>>()?;
 	let font = FontWrapper::try_from(&input_paths[..])?;
+
+	if args.render.dry_run {
+		// The merged font has no ID, so it is listed under the name of its first file.
+		let name = font.get_metadata()?.generate_name();
+		let roots = [std::env::current_dir()?.canonicalize()?];
+		write!(
+			stdout,
+			"{}",
+			font_list::details([(name.as_str(), &font)], &roots)
+		)?;
+		return Ok(());
+	}
 
 	let mut writer = args.render.get_writer(stdout)?;
 	let font_manager = FontManager::new(args.render.parallel());
@@ -89,6 +101,37 @@ mod tests {
 			.collect::<Vec<_>>();
 		entries.sort_unstable();
 		entries
+	}
+
+	#[test]
+	fn test_run_dry_run() -> Result<()> {
+		let args = Subcommand {
+			input_files: vec![
+				testdata("Fira Sans - Regular.ttf"),
+				testdata("Noto Sans/Noto Sans Arabic - Regular.ttf"),
+			],
+			render: RenderArgs {
+				dry_run: true,
+				..Default::default()
+			},
+		};
+		let mut stdout = Vec::<u8>::new();
+		run(&args, &mut stdout)?;
+
+		// The font is listed under the name of its first file, with paths relative to the
+		// current directory, which is the crate root in tests.
+		let text = String::from_utf8(stdout)?;
+		let lines = text.lines().map(str::trim_end).collect::<Vec<_>>();
+		assert_eq!(
+			lines,
+			[
+				"FONT / FILE                                          FAMILY            WEIGHT  WIDTH   STYLE",
+				"Fira Sans Regular",
+				"  testdata/Fira Sans - Regular.ttf                   Fira Sans         400     normal  normal",
+				"  testdata/Noto Sans/Noto Sans Arabic - Regular.ttf  Noto Sans Arabic  400     normal  normal",
+			]
+		);
+		Ok(())
 	}
 
 	#[test]

@@ -49,8 +49,7 @@ impl FontManager {
 	/// The font name is normalized to form a key used in [`Self::fonts`].
 	/// If the key already exists, the file is appended to that font.
 	pub fn add_path(&mut self, path: &Path) -> Result<()> {
-		let file_data = std::fs::read(path)?;
-		let file = FontFileEntry::new(file_data)?;
+		let file = FontFileEntry::from_path(path)?;
 		let id = name_to_id(&file.metadata.generate_name())
 			.with_context(|| format!("naming the font in {path:?}"))?;
 

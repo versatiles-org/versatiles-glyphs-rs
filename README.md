@@ -115,6 +115,21 @@ versatiles_glyphs recurse ./font/ --tar --link-duplicates | gzip -9 > glyphs.tar
 
 This avoids duplicate data that gzip can't detect, but whoever reads the tar must support hardlink entries.
 
+Before rendering, `recurse` prints each font it will render and the number of its source files. To check how the files are grouped, or what a `fonts.json` does, without rendering anything, use `--dry-run`. It needs no output and prints every font with its source files, in order of precedence, and the family, weight, width and style read from each:
+
+```bash
+versatiles_glyphs recurse ./font/ --dry-run
+```
+
+```
+FONT / FILE                       FAMILY            WEIGHT  WIDTH   STYLE
+…
+noto_sans_regular_italic
+  Noto Sans - Italic.ttf          Noto Sans         400     normal  italic
+  Noto Sans - Regular.ttf         Noto Sans         400     normal  normal
+  Noto Sans Arabic - Regular.ttf  Noto Sans Arabic  400     normal  normal
+```
+
 Variable fonts are rendered in their default instance only, e.g. only the regular weight, and the tool prints a warning for each. To render other weights or widths, make static instances first, e.g. with [`fonttools varLib.instancer`](https://fonttools.readthedocs.io/en/latest/varLib/instancer.html).
 
 ### Subcommand: `merge`
@@ -132,7 +147,7 @@ All files are merged into one font, regardless of their names. If several files 
 └── 📄 {start}-{end}.pbf
 </pre>
 
-It supports the same `--output-directory`, `--force` and `--tar` options.
+It supports the same `--output-directory`, `--force`, `--tar` and `--dry-run` options.
 
 ### Option: `--sdf-step`
 

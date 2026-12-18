@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use std::{
 	collections::BTreeMap,
 	hash::{DefaultHasher, Hash, Hasher},
+	path::{Path, PathBuf},
 	slice,
 };
 use ttf_parser::Face;
@@ -38,6 +39,9 @@ pub struct FontFileEntry {
 	/// Their code points are part of [`FontMetadata::codepoints`]. See
 	/// [`synthesize_arabic_forms`].
 	pub synthesized: BTreeMap<u32, SynthesizedGlyph>,
+
+	/// The file the font was read from, if it came from a file (see [`Self::from_path`]).
+	pub path: Option<PathBuf>,
 
 	/// The raw font bytes that `face` borrows. Never read, changed or replaced after `new`.
 	_data: Vec<u8>,
@@ -81,8 +85,20 @@ impl FontFileEntry {
 			metadata,
 			source_hash,
 			synthesized,
+			path: None,
 			_data: data,
 		})
+	}
+
+	/// Reads a font file and creates a [`FontFileEntry`] that remembers its path.
+	///
+	/// # Errors
+	/// Returns an error if the file can't be read or the font data fails to parse.
+	pub fn from_path(path: &Path) -> Result<Self> {
+		let data = std::fs::read(path).with_context(|| format!("reading font file {path:?}"))?;
+		let mut entry = Self::new(data).with_context(|| format!("parsing font file {path:?}"))?;
+		entry.path = Some(path.to_path_buf());
+		Ok(entry)
 	}
 
 	/// The parsed font, borrowed for as long as `self` is.
