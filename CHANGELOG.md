@@ -3,6 +3,31 @@
 All notable changes to this project are documented in this file.
 It is generated from the commit history by [git-cliff](https://git-cliff.org).
 
+## v0.13.0 - 2026-12-18
+
+### 🐛 Bug Fixes
+- Map characters only through the Unicode cmap subtables that coverage reads
+
+### ⚡ Performance
+- Query the segment R-tree with a callback instead of an iterator (#23)
+
+### 🚜 Refactoring
+- Shape Arabic presentation forms with harfrust and drop ttf-parser and rustybuzz (closes #23)
+- Draw outlines and read glyph metrics with skrifa instead of ttf-parser (#23)
+- Read font names and coverage with skrifa instead of ttf-parser (#23)
+
+### 🧪 Testing
+- Pin rendered glyphs of Arabic forms, composites, CJK and CFF, and test broken fonts
+
+### ⚙️ Build & CI
+- Skip installing wasm-bindgen-cli when the cache already holds it
+- Publish the npm tarball by its ./ path, not as a GitHub shorthand (#29)
+
+### 🧹 Chores
+- Add a script that checks the rendered glyphs stay byte-identical (#23)
+
+**Full Changelog**: https://github.com/versatiles-org/versatiles-glyphs-rs/compare/v0.12.0...v0.13.0
+
 ## v0.12.0 - 2026-12-18
 
 ### 🚀 Features

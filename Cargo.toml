@@ -1,6 +1,6 @@
 [package]
 name = "versatiles_glyphs"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2021"
 rust-version = "1.90"
 description = "A tool for generating SDF glyphs from fonts."
