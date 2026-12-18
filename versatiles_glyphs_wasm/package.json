@@ -1,0 +1,20 @@
+{
+	"name": "@versatiles/glyphs",
+	"version": "0.11.0",
+	"private": true,
+	"description": "Render SDF glyphs for MapLibre from font files, in the browser and in Node.",
+	"license": "Unlicense",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/versatiles-org/versatiles-glyphs-rs.git",
+		"directory": "versatiles_glyphs_wasm"
+	},
+	"type": "module",
+	"main": "pkg/versatiles_glyphs_wasm.js",
+	"types": "pkg/versatiles_glyphs_wasm.d.ts",
+	"files": ["pkg/"],
+	"scripts": {
+		"build": "cargo build -p versatiles_glyphs_wasm --target wasm32-unknown-unknown --profile wasm && wasm-bindgen ../target/wasm32-unknown-unknown/wasm/versatiles_glyphs_wasm.wasm --out-dir pkg --target web --remove-name-section --remove-producers-section",
+		"test": "node --test"
+	}
+}

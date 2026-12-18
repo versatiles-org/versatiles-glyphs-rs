@@ -1,0 +1,23 @@
+[package]
+name = "versatiles_glyphs_wasm"
+version = "0.11.0"
+edition = "2021"
+rust-version = "1.90"
+description = "WebAssembly bindings of versatiles_glyphs, to render SDF glyphs in the browser and in Node."
+license = "Unlicense"
+repository = "https://github.com/versatiles-org/versatiles-glyphs-rs"
+# Published to npm as @versatiles/glyphs, never to crates.io.
+publish = false
+
+# Not released with cargo-release: scripts/release.sh releases only versatiles_glyphs.
+[package.metadata.release]
+release = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+js-sys = "0.3.107"
+versatiles_glyphs = { path = "..", default-features = false }
+# Must match the installed wasm-bindgen-cli exactly, see README.md.
+wasm-bindgen = "=0.2.130"

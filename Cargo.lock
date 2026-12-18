@@ -720,6 +720,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "versatiles_glyphs_wasm"
+version = "0.11.0"
+dependencies = [
+ "js-sys",
+ "versatiles_glyphs",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "wasm-bindgen"
 version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"

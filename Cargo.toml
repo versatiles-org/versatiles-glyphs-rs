@@ -19,7 +19,14 @@ exclude = [
 	"rustfmt.toml",
 	"scripts",
 	"testdata",
+	"versatiles_glyphs_wasm",
 ]
+
+[workspace]
+members = [".", "versatiles_glyphs_wasm"]
+# Only the main package: `cargo build` and `cargo test` stay as they were. The WebAssembly
+# package is built by its own scripts, see versatiles_glyphs_wasm/README.md.
+default-members = ["."]
 
 # cargo-release settings (used by scripts/release.sh).
 # The pre-release hook regenerates CHANGELOG.md so it lands in the release commit.
@@ -57,6 +64,13 @@ panic = "abort"
 incremental = false
 overflow-checks = false
 strip = true
+
+# For versatiles_glyphs_wasm: like release, but unstripped, because wasm-bindgen reads the
+# WebAssembly features from a custom section that `strip` removes. Its build script drops
+# the symbol names with `wasm-bindgen --remove-name-section` instead.
+[profile.wasm]
+inherits = "release"
+strip = false
 
 [dependencies]
 anyhow = "1.0.105"
