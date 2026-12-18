@@ -62,11 +62,30 @@ impl<'a> GlyphSource<'a> {
 		self.units_per_em
 	}
 
+	/// Whether `glyph` has an outline that draws anything. An empty glyph, like a space or a
+	/// ZERO WIDTH JOINER, has none.
+	pub fn has_outline(&self, glyph: GlyphId) -> bool {
+		/// Notes whether anything was drawn.
+		struct Drawn(bool);
+		impl OutlinePen for Drawn {
+			fn move_to(&mut self, _: f32, _: f32) {
+				self.0 = true;
+			}
+			fn line_to(&mut self, _: f32, _: f32) {}
+			fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {}
+			fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {}
+			fn close(&mut self) {}
+		}
+		let mut drawn = Drawn(false);
+		self.draw(glyph, &mut drawn);
+		drawn.0
+	}
+
 	/// Draws the outline of `glyph` in font units, unhinted, into `pen`. Draws nothing if the
 	/// font has no outline for `glyph`, and stops early if the outline is broken.
 	///
 	/// A contour that starts with an off-curve point starts at the next on-curve point, as
-	/// in HarfBuzz (and `ttf-parser`, which this replaces), so the outlines stay the same.
+	/// in HarfBuzz and in `ttf-parser`, which this replaced, so the outlines stayed the same.
 	pub fn draw(&self, glyph: GlyphId, pen: &mut impl OutlinePen) {
 		if let Some(outline) = self.outlines.get(glyph) {
 			let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default())
@@ -99,6 +118,10 @@ mod tests {
 		let mut pen = SvgPen::default();
 		source.draw(GlyphId::new(u32::MAX), &mut pen);
 		assert_eq!(pen.to_string(), "");
+
+		assert!(source.has_outline(a));
+		assert!(!source.has_outline(source.glyph_id(' ' as u32).unwrap()));
+		assert!(!source.has_outline(GlyphId::new(u32::MAX)));
 	}
 
 	#[test]

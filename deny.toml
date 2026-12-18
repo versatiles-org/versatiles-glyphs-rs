@@ -8,11 +8,6 @@ all-features = true
 unsound = "all"
 unmaintained = "all"
 yanked = "deny"
-ignore = [
-	# Every font goes through these two crates. The move to skrifa and harfrust is #23.
-	{ id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained, no known flaw; replaced in #23" },
-	{ id = "RUSTSEC-2026-0206", reason = "rustybuzz is unmaintained, no known flaw; replaced in #23" },
-]
 
 [licenses]
 allow = [

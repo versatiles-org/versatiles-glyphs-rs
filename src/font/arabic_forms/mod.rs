@@ -7,7 +7,7 @@
 //! ranges would lack the joined forms, and labels would render as isolated letters.
 //!
 //! For every presentation form a font does not map, [`synthesize_arabic_forms`] shapes
-//! the letters the form stands for with the font's own GSUB and GPOS (via `rustybuzz`),
+//! the letters the form stands for with the font's own GSUB and GPOS (via `harfrust`),
 //! in a joining context made with ZERO WIDTH JOINER, and records the resulting glyphs.
 //!
 //! Only the forms renderers request are synthesized, the forms of a single letter and the
@@ -20,11 +20,11 @@
 
 mod table;
 
-use rustybuzz::{script, Direction, ShapePlan, UnicodeBuffer};
-use skrifa::GlyphId;
+use super::GlyphSource;
+use harfrust::{shape, Buffer, Direction, Font, Script, ShapeOptions, ShapePlan, ShaperFont};
+use skrifa::{FontRef, GlyphId};
 use std::collections::BTreeMap;
 use table::ARABIC_FORMS;
-use ttf_parser::Face;
 
 /// The joining form a presentation form code point stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,38 +61,45 @@ pub struct SynthesizedGlyph {
 }
 
 /// ZERO WIDTH JOINER, used to put a letter in a joining context while shaping.
-const ZWJ: char = '\u{200D}';
+const ZWJ: u32 = 0x200D;
 
 /// Returns a [`SynthesizedGlyph`] for every Arabic presentation form code point that
-/// `face` does not map but can draw from the letters it stands for.
+/// `font` does not map but can draw from the letters it stands for. `source` is the
+/// [`GlyphSource`] of `font`.
 ///
 /// Fonts without Arabic letters return an empty map without any shaping work.
-pub fn synthesize_arabic_forms(face: &Face) -> BTreeMap<u32, SynthesizedGlyph> {
-	let has_glyph = |cp: u16| {
-		char::from_u32(cp as u32)
-			.and_then(|c| face.glyph_index(c))
-			.is_some()
-	};
+pub fn synthesize_arabic_forms(
+	font: &FontRef,
+	source: &GlyphSource,
+) -> BTreeMap<u32, SynthesizedGlyph> {
+	let has_glyph = |cp: u16| source.glyph_id(cp as u32).is_some();
 
 	let mut forms = BTreeMap::new();
-	let mut shaper: Option<(rustybuzz::Face, ShapePlan)> = None;
+	let mut shaper: Option<(Font, ShapePlan)> = None;
 
 	for &(codepoint, form, letters) in ARABIC_FORMS {
 		if has_glyph(codepoint) || !letters.iter().all(|&l| l == 0x20 || has_glyph(l)) {
 			continue;
 		}
-		let (shaper_face, plan) = shaper.get_or_insert_with(|| {
-			let shaper_face = rustybuzz::Face::from_face(face.clone());
-			let plan = ShapePlan::new(
-				&shaper_face,
-				Direction::RightToLeft,
-				Some(script::ARABIC),
-				None,
-				&[],
-			);
-			(shaper_face, plan)
-		});
-		if let Some(glyph) = shape_form(shaper_face, plan, form, letters) {
+		let (shaping_font, plan) = match &shaper {
+			Some(shaper) => shaper,
+			None => {
+				// harfrust reads the font from data it owns, so it gets a copy. Only fonts
+				// with Arabic letters but without presentation forms get here.
+				let Some(shaping_font) = Font::new(font.data().as_bytes().to_vec(), 0) else {
+					break;
+				};
+				let plan = ShapePlan::new(
+					&shaping_font,
+					Direction::RightToLeft,
+					Some(Script::ARABIC),
+					None,
+					&[],
+				);
+				shaper.insert((shaping_font, plan))
+			}
+		};
+		if let Some(glyph) = shape_form(shaping_font, plan, source, form, letters) {
 			forms.insert(codepoint as u32, glyph);
 		}
 	}
@@ -102,8 +109,9 @@ pub fn synthesize_arabic_forms(face: &Face) -> BTreeMap<u32, SynthesizedGlyph> {
 /// Shapes `letters` in the joining context of `form` and returns the glyphs that
 /// belong to the letters, or `None` if the font draws nothing for them.
 fn shape_form(
-	face: &rustybuzz::Face,
+	font: &Font,
 	plan: &ShapePlan,
+	source: &GlyphSource,
 	form: Form,
 	letters: &[u16],
 ) -> Option<SynthesizedGlyph> {
@@ -114,20 +122,22 @@ fn shape_form(
 	let first = joined_before as u32;
 	let end = first + letters.len() as u32;
 
-	let mut buffer = UnicodeBuffer::new();
+	let mut buffer = Buffer::new();
 	buffer.set_direction(Direction::RightToLeft);
-	buffer.set_script(script::ARABIC);
+	buffer.set_script(Some(Script::ARABIC));
 	if joined_before {
-		buffer.add(ZWJ, 0);
+		buffer.push(ZWJ, 0);
 	}
 	for (cluster, &letter) in (first..).zip(letters) {
-		buffer.add(char::from_u32(letter as u32)?, cluster);
+		buffer.push(letter as u32, cluster);
 	}
 	if joined_after {
-		buffer.add(ZWJ, end);
+		buffer.push(ZWJ, end);
 	}
 
-	let shaped = rustybuzz::shape_with_plan(face, plan, buffer);
+	let options = ShapeOptions::new().plan(Some(plan));
+	shape(&ShaperFont::new(font), &mut buffer, options).ok()?;
+	let shaped = buffer;
 
 	// Glyphs come in visual order, left to right.
 	let mut parts = Vec::new();
@@ -138,10 +148,10 @@ fn shape_form(
 		}
 		// Skip `.notdef` and glyphs without an outline, like a ZERO WIDTH JOINER that
 		// shaping merged into the cluster of the letter before it.
-		let glyph_id = ttf_parser::GlyphId(info.glyph_id as u16);
-		if glyph_id.0 != 0 && face.glyph_bounding_box(glyph_id).is_some() {
+		let glyph_id = GlyphId::new(info.glyph_id);
+		if glyph_id != GlyphId::NOTDEF && source.has_outline(glyph_id) {
 			parts.push(GlyphPart {
-				glyph_id: GlyphId::from(glyph_id.0),
+				glyph_id,
 				x: x + pos.x_offset,
 				y: pos.y_offset,
 			});
@@ -155,6 +165,13 @@ fn shape_form(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// Synthesizes the forms of `data`, with the [`GlyphSource`] it returns for checks.
+	fn forms_of(data: &[u8]) -> (BTreeMap<u32, SynthesizedGlyph>, GlyphSource<'_>) {
+		let font = FontRef::new(data).unwrap();
+		let source = GlyphSource::new(&font).unwrap();
+		(synthesize_arabic_forms(&font, &source), source)
+	}
 
 	/// Noto Sans Arabic, subset to U+0020, U+0600–U+06FF and U+200C–U+200D with all layout
 	/// features, and renamed to "Arabic Forms Test" so it does not merge with the Noto fonts.
@@ -180,26 +197,21 @@ mod tests {
 
 	#[test]
 	fn test_no_arabic_letters_means_no_forms() {
-		let face = Face::parse(FIRA, 0).unwrap();
-		assert!(synthesize_arabic_forms(&face).is_empty());
+		assert!(forms_of(FIRA).0.is_empty());
 	}
 
 	#[test]
 	fn test_mapped_forms_are_kept() {
-		let face = Face::parse(NOTO_ARABIC, 0).unwrap();
-		let forms = synthesize_arabic_forms(&face);
-		assert!(forms
-			.keys()
-			.all(|&cp| face.glyph_index(char::from_u32(cp).unwrap()).is_none()));
+		let (forms, source) = forms_of(NOTO_ARABIC);
+		assert!(forms.keys().all(|&cp| source.glyph_id(cp).is_none()));
 		assert!(!forms.contains_key(&0xFE91));
 	}
 
 	#[test]
 	fn test_forms_from_gsub() {
-		let face = Face::parse(NOTO_ARABIC_GSUB_ONLY, 0).unwrap();
-		assert!(face.glyph_index('\u{FE91}').is_none());
+		let (forms, source) = forms_of(NOTO_ARABIC_GSUB_ONLY);
+		assert!(source.glyph_id(0xFE91).is_none());
 
-		let forms = synthesize_arabic_forms(&face);
 		assert_eq!(forms.len(), 250);
 
 		// Every form of BEH is one glyph, and all four differ.
@@ -215,8 +227,7 @@ mod tests {
 			.all(|(i, a)| beh[i + 1..].iter().all(|b| a != b)));
 
 		// The isolated form is the letter itself.
-		let beh_isolated = face.glyph_index('\u{0628}').unwrap();
-		assert_eq!(beh[0], GlyphId::from(beh_isolated.0));
+		assert_eq!(Some(beh[0]), source.glyph_id(0x0628));
 
 		// LAM WITH ALEF is drawn, as a ligature or as two glyphs.
 		assert!(forms.contains_key(&0xFEFB));

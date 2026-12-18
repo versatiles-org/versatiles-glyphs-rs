@@ -15,7 +15,6 @@ use std::{
 	path::{Path, PathBuf},
 	slice,
 };
-use ttf_parser::Face;
 
 /// A font file: its raw bytes, the [`GlyphSource`] to render from, and the font's metadata.
 pub struct FontFileEntry {
@@ -71,8 +70,6 @@ impl FontFileEntry {
 		let bytes: &'static [u8] = unsafe { slice::from_raw_parts(data.as_ptr(), data.len()) };
 		let font = FontRef::from_index(bytes, 0).context("Could not parse font data")?;
 		let glyph_source = GlyphSource::new(&font).context("Could not parse font data")?;
-		// Only for the Arabic forms, until they are shaped with harfrust (#23).
-		let face = Face::parse(bytes, 0).context("Could not parse font data")?;
 		let mut metadata = FontMetadata::try_from(&font)?;
 		if is_variable(&font) {
 			eprintln!(
@@ -81,7 +78,7 @@ impl FontFileEntry {
 				metadata.weight
 			);
 		}
-		let synthesized = synthesize_arabic_forms(&face);
+		let synthesized = synthesize_arabic_forms(&font, &glyph_source);
 		if !synthesized.is_empty() {
 			metadata.codepoints.extend(synthesized.keys());
 			metadata.codepoints.sort_unstable();
