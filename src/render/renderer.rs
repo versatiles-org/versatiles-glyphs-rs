@@ -6,12 +6,11 @@ use super::{
 	RenderResult, BUFFER, GLYPH_SIZE,
 };
 use crate::{
-	font::GlyphPart,
+	font::{GlyphPart, GlyphSource},
 	geometry::{Point, Rings},
 	protobuf::PbfGlyph,
 };
 use anyhow::{ensure, Result};
-use ttf_parser::Face;
 
 /// The largest allowed SDF quantization step, see [`Renderer::with_sdf_step`].
 pub const MAX_SDF_STEP: u8 = 64;
@@ -141,7 +140,7 @@ impl Renderer {
 		}))
 	}
 
-	/// Renders a single glyph to a [`PbfGlyph`], given a font [`Face`],
+	/// Renders a single glyph to a [`PbfGlyph`], given a font's [`GlyphSource`],
 	/// a Unicode `index` (`char::from_u32`) and a rendering backend (`renderer`).
 	///
 	/// This process outlines the glyph, scales it, and uses the provided renderer
@@ -150,7 +149,7 @@ impl Renderer {
 	///
 	/// # Return
 	///
-	/// Returns `Ok(None)` if no corresponding glyph index can be found in `face`. A glyph
+	/// Returns `Ok(None)` if no corresponding glyph index can be found in `source`. A glyph
 	/// beyond MapLibre Native's limits is shrunk to fit, see [`RenderedGlyph::shrunk`].
 	///
 	/// # Errors
@@ -159,22 +158,22 @@ impl Renderer {
 	/// a broken font has non-finite coordinates. Its SDF is not computed then.
 	pub fn render_glyph(
 		&self,
-		face: &Face,
+		source: &GlyphSource,
 		index: u32,
 	) -> Result<Option<RenderedGlyph>, GlyphTooLarge> {
-		let Some(glyph_id) = char::from_u32(index).and_then(|c| face.glyph_index(c)) else {
+		let Some(glyph_id) = source.glyph_id(index) else {
 			return Ok(None);
 		};
-		let advance = face.glyph_hor_advance(glyph_id).unwrap_or(0) as i32;
+		let advance = source.advance(glyph_id) as i32;
 		let part = GlyphPart {
 			glyph_id,
 			x: 0,
 			y: 0,
 		};
-		self.render_parts(face, index, &[part], advance).map(Some)
+		self.render_parts(source, index, &[part], advance).map(Some)
 	}
 
-	/// Renders the code point `index` drawn from one or more glyphs of `face`, each
+	/// Renders the code point `index` drawn from one or more glyphs of `source`, each
 	/// moved by its offset, with `advance` in font units. Used for glyphs that a font
 	/// draws through shaping, see [`crate::font::SynthesizedGlyph`].
 	///
@@ -186,17 +185,17 @@ impl Renderer {
 	/// a broken font has non-finite coordinates. Its SDF is not computed then.
 	pub fn render_parts(
 		&self,
-		face: &Face,
+		source: &GlyphSource,
 		index: u32,
 		parts: &[GlyphPart],
 		advance: i32,
 	) -> Result<RenderedGlyph, GlyphTooLarge> {
-		let scale = GLYPH_SIZE as f64 / face.units_per_em() as f64;
+		let scale = GLYPH_SIZE as f64 / source.units_per_em() as f64;
 
 		let mut rings = Rings::new();
 		for part in parts {
 			let mut builder = RingBuilder::default();
-			face.outline_glyph(part.glyph_id, &mut builder);
+			source.draw(part.glyph_id, &mut builder);
 			let mut part_rings = builder.into_rings();
 			if part.x != 0 || part.y != 0 {
 				part_rings.translate(&Point::new(part.x as f64, part.y as f64));
@@ -294,10 +293,18 @@ mod tests {
 
 	const TEST_FONT: &[u8] = include_bytes!("../../testdata/Fira Sans - Regular.ttf");
 
+	fn test_source() -> GlyphSource<'static> {
+		GlyphSource::new(&skrifa::FontRef::new(TEST_FONT).unwrap()).unwrap()
+	}
+
 	fn get_glyph(index: u32) -> PbfGlyph {
-		let face = Face::parse(TEST_FONT, 0).unwrap();
+		let source = test_source();
 		let renderer = Renderer::new_precise();
-		let glyph = renderer.render_glyph(&face, index).unwrap().unwrap().glyph;
+		let glyph = renderer
+			.render_glyph(&source, index)
+			.unwrap()
+			.unwrap()
+			.glyph;
 
 		if let Some(bitmap) = &glyph.bitmap {
 			assert_eq!(bitmap.len() as u32, (glyph.width + 6) * (glyph.height + 6));
@@ -312,7 +319,7 @@ mod tests {
 
 	/// FNV-1a hash of the metrics and bitmaps of all Fira Sans glyphs in U+0000–U+024F.
 	fn hash_rendered_glyphs(renderer: &Renderer) -> u64 {
-		let face = Face::parse(TEST_FONT, 0).unwrap();
+		let source = test_source();
 		let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
 		let mut feed = |bytes: &[u8]| {
 			for &b in bytes {
@@ -322,7 +329,7 @@ mod tests {
 		};
 		for index in 0..0x250 {
 			if let Some(RenderedGlyph { glyph: g, shrunk }) =
-				renderer.render_glyph(&face, index).unwrap()
+				renderer.render_glyph(&source, index).unwrap()
 			{
 				assert_eq!(shrunk, None);
 				feed(&g.id.to_le_bytes());
@@ -371,10 +378,10 @@ mod tests {
 
 	#[test]
 	fn test_sdf_step_quantizes_bitmaps_only() {
-		let face = Face::parse(TEST_FONT, 0).unwrap();
+		let source = test_source();
 		let render_all = |renderer: &Renderer| {
 			(0x20..0x180)
-				.filter_map(|index| renderer.render_glyph(&face, index).unwrap())
+				.filter_map(|index| renderer.render_glyph(&source, index).unwrap())
 				.map(|rendered| rendered.glyph)
 				.collect::<Vec<_>>()
 		};
@@ -529,8 +536,8 @@ mod tests {
 
 	/// `count` copies of "W" side by side, `spacing` font units apart, like a wide ligature.
 	fn render_ws(renderer: &Renderer, count: i32, spacing: i32) -> RenderedGlyph {
-		let face = Face::parse(TEST_FONT, 0).unwrap();
-		let glyph_id = face.glyph_index('W').unwrap();
+		let source = test_source();
+		let glyph_id = source.glyph_id('W' as u32).unwrap();
 		let parts = (0..count)
 			.map(|i| GlyphPart {
 				glyph_id,
@@ -539,7 +546,7 @@ mod tests {
 			})
 			.collect::<Vec<_>>();
 		renderer
-			.render_parts(&face, 0xE000, &parts, count * spacing)
+			.render_parts(&source, 0xE000, &parts, count * spacing)
 			.unwrap()
 	}
 
@@ -578,12 +585,14 @@ mod tests {
 
 	#[test]
 	fn test_glyph_far_from_cursor_is_shrunk_to_fit() {
-		let face = Face::parse(TEST_FONT, 0).unwrap();
-		let glyph_id = face.glyph_index('W').unwrap();
+		let source = test_source();
+		let glyph_id = source.glyph_id('W' as u32).unwrap();
 		let renderer = Renderer::new_precise();
 		let far = |x: i32, y: i32| {
 			let part = GlyphPart { glyph_id, x, y };
-			let rendered = renderer.render_parts(&face, 0xE000, &[part], 500).unwrap();
+			let rendered = renderer
+				.render_parts(&source, 0xE000, &[part], 500)
+				.unwrap();
 			assert_fits(&rendered.glyph);
 			rendered.shrunk
 		};
@@ -598,12 +607,12 @@ mod tests {
 
 	#[test]
 	fn test_empty_glyph_with_too_large_advance_is_shrunk() {
-		let face = Face::parse(TEST_FONT, 0).unwrap();
+		let source = test_source();
 		let renderer = Renderer::new_precise();
 		// No parts: an empty glyph, which only has an advance.
-		let rendered = renderer.render_parts(&face, 0x20, &[], 10_000).unwrap();
+		let rendered = renderer.render_parts(&source, 0x20, &[], 10_000).unwrap();
 		assert_eq!((rendered.glyph.advance, rendered.shrunk), (228, None));
-		let rendered = renderer.render_parts(&face, 0x20, &[], 20_000).unwrap();
+		let rendered = renderer.render_parts(&source, 0x20, &[], 20_000).unwrap();
 		assert_eq!(rendered.glyph.advance, 254);
 		assert_eq!(rendered.shrunk.unwrap().advance, 456);
 	}

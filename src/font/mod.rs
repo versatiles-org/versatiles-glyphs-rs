@@ -3,6 +3,7 @@
 //! This module offers:
 //!
 //! - Low-level constructs for reading and parsing individual font files ([`FontFileEntry`]).  
+//! - The parts of a font that glyphs are rendered from ([`GlyphSource`]).
 //! - Structures to represent glyph blocks ([`GlyphBlock`]) and build indices ([`build_index_json`], [`build_font_families_json`]).  
 //! - A high-level [`FontManager`] for orchestrating multiple fonts, rendering, and metadata.  
 //! - Metadata extraction utilities ([`FontMetadata`] and [`parse_font_name`]) to identify the font’s
@@ -15,6 +16,7 @@ mod arabic_forms;
 mod face_matching;
 mod file_entry;
 mod glyph_block;
+mod glyph_source;
 mod index_files;
 mod manager;
 mod metadata;
@@ -27,6 +29,7 @@ pub use arabic_forms::{synthesize_arabic_forms, GlyphPart, SynthesizedGlyph};
 pub use face_matching::closest_face;
 pub use file_entry::FontFileEntry;
 pub use glyph_block::{GlyphBlock, GLYPH_BLOCK_SIZE};
+pub use glyph_source::GlyphSource;
 #[allow(unused_imports)]
 pub use index_files::{build_font_families_json, build_index_json};
 pub use manager::FontManager;

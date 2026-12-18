@@ -21,9 +21,10 @@
 mod table;
 
 use rustybuzz::{script, Direction, ShapePlan, UnicodeBuffer};
+use skrifa::GlyphId;
 use std::collections::BTreeMap;
 use table::ARABIC_FORMS;
-use ttf_parser::{Face, GlyphId};
+use ttf_parser::Face;
 
 /// The joining form a presentation form code point stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,10 +138,10 @@ fn shape_form(
 		}
 		// Skip `.notdef` and glyphs without an outline, like a ZERO WIDTH JOINER that
 		// shaping merged into the cluster of the letter before it.
-		let glyph_id = GlyphId(info.glyph_id as u16);
+		let glyph_id = ttf_parser::GlyphId(info.glyph_id as u16);
 		if glyph_id.0 != 0 && face.glyph_bounding_box(glyph_id).is_some() {
 			parts.push(GlyphPart {
-				glyph_id,
+				glyph_id: GlyphId::from(glyph_id.0),
 				x: x + pos.x_offset,
 				y: pos.y_offset,
 			});
@@ -214,7 +215,8 @@ mod tests {
 			.all(|(i, a)| beh[i + 1..].iter().all(|b| a != b)));
 
 		// The isolated form is the letter itself.
-		assert_eq!(Some(beh[0]), face.glyph_index('\u{0628}'));
+		let beh_isolated = face.glyph_index('\u{0628}').unwrap();
+		assert_eq!(beh[0], GlyphId::from(beh_isolated.0));
 
 		// LAM WITH ALEF is drawn, as a ligature or as two glyphs.
 		assert!(forms.contains_key(&0xFEFB));

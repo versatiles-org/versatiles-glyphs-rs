@@ -1,6 +1,7 @@
 use super::{
 	arabic_forms::{synthesize_arabic_forms, SynthesizedGlyph},
 	metadata::FontMetadata,
+	GlyphSource,
 };
 use crate::{
 	protobuf::PbfGlyph,
@@ -16,15 +17,15 @@ use std::{
 };
 use ttf_parser::Face;
 
-/// A font file: its raw bytes, the parsed [`Face`], and the font's metadata.
-#[derive(Debug)]
+/// A font file: its raw bytes, the [`GlyphSource`] to render from, and the font's metadata.
 pub struct FontFileEntry {
-	/// The parsed font. It borrows from `data`, so it is declared first and dropped first.
+	/// What glyphs are rendered from. It borrows from `data`, so it is declared first and
+	/// dropped first.
 	///
 	/// The `'static` is not true: it lives only as long as `data`. That's why this field is
-	/// private and only handed out by [`Self::face`], with the lifetime of the borrow of
-	/// `self`.
-	face: Face<'static>,
+	/// private and only handed out by [`Self::glyph_source`], with the lifetime of the borrow
+	/// of `self`.
+	glyph_source: GlyphSource<'static>,
 
 	/// The metadata extracted from the font, such as name, style, and other descriptors.
 	pub metadata: FontMetadata,
@@ -44,7 +45,7 @@ pub struct FontFileEntry {
 	/// The file the font was read from, if it came from a file (see [`Self::from_path`]).
 	pub path: Option<PathBuf>,
 
-	/// The raw font bytes that `face` borrows. Never read, changed or replaced after `new`.
+	/// The raw font bytes that `glyph_source` borrows. Never read, changed or replaced after `new`.
 	_data: Vec<u8>,
 }
 
@@ -58,17 +59,20 @@ impl FontFileEntry {
 		data.hash(&mut hasher);
 		let source_hash = hasher.finish();
 
-		// SAFETY: `face` borrows the heap buffer of `data`, which is moved into the struct
+		// SAFETY: `glyph_source` borrows the heap buffer of `data`, which is moved into the struct
 		// next to it. The buffer stays valid and unchanged for as long as the struct lives:
 		//   1. Moving a `Vec` moves only its pointer, never the buffer it points to.
 		//   2. `_data` is private and never accessed again, so the buffer is never
 		//      written, reallocated or freed while the struct lives.
-		//   3. `face` is declared before `_data`, so it is dropped first.
-		//   4. `face` is private, and `Self::face` returns it as `Face<'s>`, where `'s` is
-		//      the borrow of `self`. No `Face` borrowing the buffer can outlive the struct.
+		//   3. `glyph_source` is declared before `_data`, so it is dropped first.
+		//   4. `glyph_source` is private, and `Self::glyph_source` returns it as
+		//      `&GlyphSource<'s>`, where `'s` is the borrow of `self`. Nothing borrowing the
+		//      buffer can outlive the struct.
 		let bytes: &'static [u8] = unsafe { slice::from_raw_parts(data.as_ptr(), data.len()) };
-		let face = Face::parse(bytes, 0).context("Could not parse font data")?;
 		let font = FontRef::from_index(bytes, 0).context("Could not parse font data")?;
+		let glyph_source = GlyphSource::new(&font).context("Could not parse font data")?;
+		// Only for the Arabic forms, until they are shaped with harfrust (#23).
+		let face = Face::parse(bytes, 0).context("Could not parse font data")?;
 		let mut metadata = FontMetadata::try_from(&font)?;
 		if is_variable(&font) {
 			eprintln!(
@@ -83,7 +87,7 @@ impl FontFileEntry {
 			metadata.codepoints.sort_unstable();
 		}
 		Ok(FontFileEntry {
-			face,
+			glyph_source,
 			metadata,
 			source_hash,
 			synthesized,
@@ -103,9 +107,9 @@ impl FontFileEntry {
 		Ok(entry)
 	}
 
-	/// The parsed font, borrowed for as long as `self` is.
-	pub fn face(&self) -> &Face<'_> {
-		&self.face
+	/// What glyphs are rendered from, borrowed for as long as `self` is.
+	pub fn glyph_source(&self) -> &GlyphSource<'_> {
+		&self.glyph_source
 	}
 
 	/// Renders the glyph for `codepoint`, from the font's `cmap` or, for an Arabic
@@ -120,9 +124,9 @@ impl FontFileEntry {
 	pub fn render_glyph(&self, renderer: &Renderer, codepoint: u32) -> Option<PbfGlyph> {
 		let result = match self.synthesized.get(&codepoint) {
 			Some(glyph) => renderer
-				.render_parts(self.face(), codepoint, &glyph.parts, glyph.advance)
+				.render_parts(self.glyph_source(), codepoint, &glyph.parts, glyph.advance)
 				.map(Some),
-			None => renderer.render_glyph(self.face(), codepoint),
+			None => renderer.render_glyph(self.glyph_source(), codepoint),
 		};
 		let name = || self.metadata.generate_name();
 		match result {
@@ -148,6 +152,17 @@ impl FontFileEntry {
 	}
 }
 
+impl std::fmt::Debug for FontFileEntry {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("FontFileEntry")
+			.field("path", &self.path)
+			.field("metadata", &self.metadata)
+			.field("source_hash", &self.source_hash)
+			.field("synthesized", &self.synthesized.len())
+			.finish_non_exhaustive()
+	}
+}
+
 /// Whether `font` is a variable font, i.e. has an `fvar` table.
 fn is_variable(font: &FontRef) -> bool {
 	font.table_data(Tag::new(b"fvar")).is_some()
@@ -163,7 +178,7 @@ mod tests {
 	fn test_font_file_entry_new_with_valid_font() {
 		let data = FIRA.to_vec();
 		let entry = FontFileEntry::new(data).unwrap();
-		assert_eq!(entry.face().number_of_glyphs(), 2677);
+		assert_eq!(entry.metadata.codepoints.len(), 1686);
 		assert_eq!(entry.metadata.generate_name(), "Fira Sans Regular");
 	}
 
@@ -207,9 +222,7 @@ mod tests {
 		let renderer = Renderer::new_precise();
 
 		for &codepoint in gsub_only.synthesized.keys() {
-			let expected = mapped
-				.face()
-				.glyph_index(char::from_u32(codepoint).unwrap());
+			let expected = mapped.glyph_source().glyph_id(codepoint);
 			assert!(expected.is_some(), "{codepoint:04X}");
 			assert_eq!(
 				gsub_only.render_glyph(&renderer, codepoint),
@@ -230,7 +243,7 @@ mod tests {
 	#[test]
 	fn test_glyph_too_large_is_shrunk() {
 		let mut entry = FontFileEntry::new(FIRA.to_vec()).unwrap();
-		let glyph_id = entry.face().glyph_index('W').unwrap();
+		let glyph_id = entry.glyph_source().glyph_id('W' as u32).unwrap();
 		// A "ligature" of twelve "W"s, ~290 px wide, beyond MapLibre Native's limits.
 		let parts = (0..12)
 			.map(|i| crate::font::GlyphPart {
@@ -290,6 +303,6 @@ mod tests {
 		let variable = FontFileEntry::new(data).unwrap();
 		// Everything else is unchanged.
 		assert_eq!(variable.metadata.generate_name(), "Fira Sans Regular");
-		assert_eq!(variable.face().number_of_glyphs(), 2677);
+		assert_eq!(variable.metadata.codepoints.len(), 1686);
 	}
 }

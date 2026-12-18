@@ -1,8 +1,8 @@
 use crate::geometry::{Point, Ring, Rings};
+use skrifa::outline::OutlinePen;
 use std::mem::swap;
-use ttf_parser::OutlineBuilder;
 
-/// Implements [`ttf_parser::OutlineBuilder`] to accumulate glyph outline data
+/// Implements [`OutlinePen`] to accumulate glyph outline data
 /// into a [`Rings`] collection. Each ring represents a continuous path of
 /// points (lines or Bezier segments) in the glyph outline.
 pub struct RingBuilder {
@@ -64,7 +64,7 @@ impl Default for RingBuilder {
 	}
 }
 
-impl OutlineBuilder for RingBuilder {
+impl OutlinePen for RingBuilder {
 	/// Moves the drawing cursor to `(x, y)`, closing any currently active ring.
 	fn move_to(&mut self, x: f32, y: f32) {
 		self.save_ring();
